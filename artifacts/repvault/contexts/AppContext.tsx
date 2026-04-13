@@ -50,6 +50,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     paywall_unlocked: false,
     rep_name: '',
     dealership_name: '',
+    dealership_address: '',
+    dealership_phone: '',
+    dealership_website: '',
+    dealership_place_id: '',
     rep_photo_uri: '',
     commission_formula: {
       front_end_pct: 25,

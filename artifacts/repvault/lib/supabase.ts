@@ -37,12 +37,27 @@ export interface TierBonus {
   bonus: number;
 }
 
+export interface VolumeBonus {
+  units: number;
+  bonus_per_unit: number;
+}
+
+export interface RetroPay {
+  threshold_units: number;
+  amount: number;
+}
+
 export interface CommissionFormula {
   front_end_pct: number;
   back_end_pct: number;
   mini_flat: number;
   pack_amount: number;
   tier_bonuses: TierBonus[];
+  volume_bonuses?: VolumeBonus[];
+  spiffs?: Record<string, number>;
+  retro_pay?: RetroPay;
+  unit_bonus?: number;
+  house_deal_split?: number;
 }
 
 export interface DealerFees {
@@ -111,6 +126,10 @@ export interface UserSettings {
   paywall_unlocked: boolean;
   rep_name: string;
   dealership_name: string;
+  dealership_address: string;
+  dealership_phone: string;
+  dealership_website: string;
+  dealership_place_id: string;
   rep_photo_uri: string;
   commission_formula: CommissionFormula;
   dealer_fees: DealerFees;

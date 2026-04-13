@@ -379,6 +379,111 @@ Current date: ${new Date().toLocaleDateString()}`;
   return responseText || "I've completed the requested actions.";
 }
 
+export interface CommissionParseMessage {
+  role: 'user' | 'model';
+  text: string;
+}
+
+export interface CommissionParseResult {
+  type: 'question' | 'parsed';
+  question?: string;
+  formula?: Record<string, unknown>;
+  rawJson?: string;
+}
+
+const COMMISSION_SYSTEM_PROMPT = `You are an expert automotive dealership pay plan analyst.
+Your job is to extract commission plan details from a salesperson's description, photo, or document.
+You understand all common pay plan structures: front-end gross %, back-end/F&I %, mini flat commissions, pack deductions, tiered volume bonuses (units → bonus), spiff bonuses for specific vehicle types (e.g. trucks, EVs), retro pay (retroactive bonus when hitting a unit threshold), per-unit bonuses, and house deal splits.
+
+When you have enough information, respond ONLY with a valid JSON object using this schema (include only fields that were mentioned):
+{
+  "front_end_pct": <number, e.g. 25 for 25%>,
+  "back_end_pct": <number, e.g. 5 for 5%>,
+  "mini_flat": <number, minimum commission per deal in dollars>,
+  "pack_amount": <number, amount deducted from gross before commission calc>,
+  "tier_bonuses": [{"units": <number>, "bonus": <number per unit or flat>}],
+  "volume_bonuses": [{"units": <number threshold>, "bonus_per_unit": <extra $ per unit for that month>}],
+  "spiffs": {"<vehicle_category>": <dollar amount per unit>},
+  "retro_pay": {"threshold_units": <number>, "amount": <dollar bonus>},
+  "unit_bonus": <flat dollar bonus per unit sold>,
+  "house_deal_split": <percentage rep earns on house/dealer deals>
+}
+
+If information is ambiguous or missing critical fields, ask ONE concise clarifying question.
+Do NOT ask multiple questions at once. Ask the most important one.
+Do NOT include explanations — respond with EITHER the JSON object OR a single question.`;
+
+export async function parseCommissionPlan(
+  apiKey: string,
+  input: string,
+  history: CommissionParseMessage[],
+  imageBase64?: string,
+  imageMimeType?: string,
+): Promise<CommissionParseResult> {
+  if (!apiKey) {
+    return { type: 'parsed', formula: {}, rawJson: '{}' };
+  }
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+
+  const messages: Array<{ role: string; parts: unknown[] }> = [];
+
+  for (const msg of history) {
+    messages.push({ role: msg.role, parts: [{ text: msg.text }] });
+  }
+
+  const userParts: unknown[] = [];
+
+  if (imageBase64 && imageMimeType) {
+    userParts.push({
+      inlineData: {
+        mimeType: imageMimeType,
+        data: imageBase64,
+      },
+    });
+    if (input) userParts.push({ text: input });
+    else userParts.push({ text: 'Please analyze this pay plan document and extract my commission structure.' });
+  } else {
+    userParts.push({ text: input });
+  }
+
+  messages.push({ role: 'user', parts: userParts });
+
+  const body = {
+    system_instruction: { parts: [{ text: COMMISSION_SYSTEM_PROMPT }] },
+    contents: messages,
+    generation_config: { temperature: 0.2, max_output_tokens: 1024 },
+  };
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    const err = await response.text();
+    throw new Error(`Gemini API error: ${response.status} ${err}`);
+  }
+
+  const data = await response.json();
+  const text = data.candidates?.[0]?.content?.parts?.map((p: any) => p.text).join('') || '';
+
+  const trimmed = text.trim();
+
+  const jsonMatch = trimmed.match(/```(?:json)?\s*([\s\S]+?)\s*```/) || trimmed.match(/(\{[\s\S]+\})/);
+  if (jsonMatch) {
+    try {
+      const raw = jsonMatch[1].trim();
+      const formula = JSON.parse(raw);
+      return { type: 'parsed', formula, rawJson: raw };
+    } catch {
+    }
+  }
+
+  return { type: 'question', question: trimmed };
+}
+
 export async function generateImageWithGemini(
   apiKey: string,
   model: ImageModel,
