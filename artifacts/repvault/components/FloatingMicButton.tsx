@@ -1,71 +1,80 @@
 import React, { useEffect, useRef } from 'react';
-import {
-  TouchableOpacity, StyleSheet, Animated, Platform, View
-} from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import { Animated, Platform, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { useLiveSession } from '@/contexts/LiveSessionContext';
 import { useColors } from '@/hooks/useColors';
 
-interface FloatingMicButtonProps {
-  onPress: () => void;
-  isListening?: boolean;
-}
-
-export function FloatingMicButton({ onPress, isListening = false }: FloatingMicButtonProps) {
+export function FloatingMicButton() {
   const colors = useColors();
+  const { status, isSessionActive, startSession, stopSession } = useLiveSession();
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const pulseRef = useRef<Animated.CompositeAnimation | null>(null);
 
   useEffect(() => {
-    if (isListening) {
-      const pulse = Animated.loop(
+    if (isSessionActive) {
+      pulseRef.current = Animated.loop(
         Animated.sequence([
-          Animated.timing(pulseAnim, { toValue: 1.2, duration: 600, useNativeDriver: true }),
-          Animated.timing(pulseAnim, { toValue: 1, duration: 600, useNativeDriver: true }),
+          Animated.timing(pulseAnim, { toValue: 1.35, duration: 700, useNativeDriver: true }),
+          Animated.timing(pulseAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
         ])
       );
-      pulse.start();
-      return () => pulse.stop();
+      pulseRef.current.start();
     } else {
+      pulseRef.current?.stop();
       pulseAnim.setValue(1);
     }
-  }, [isListening]);
+  }, [isSessionActive]);
 
-  const handlePress = () => {
+  const handlePress = async () => {
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     }
-    onPress();
+    if (isSessionActive) {
+      await stopSession();
+    } else {
+      await startSession();
+    }
   };
 
+  const bgColor =
+    status === 'error'
+      ? '#E53E3E'
+      : status === 'speaking'
+      ? '#3182CE'
+      : status === 'thinking'
+      ? '#D69E2E'
+      : isSessionActive
+      ? '#C53030'
+      : colors.primary;
+
+  const icon: any =
+    status === 'speaking'
+      ? 'volume-high'
+      : status === 'thinking'
+      ? 'brain'
+      : status === 'connecting'
+      ? 'dots-horizontal'
+      : isSessionActive
+      ? 'microphone'
+      : 'microphone-outline';
+
   return (
-    <View style={styles.container}>
-      {isListening && (
+    <View style={[styles.container, { pointerEvents: 'box-none' }]}>
+      {isSessionActive && (
         <Animated.View
           style={[
             styles.pulse,
-            {
-              backgroundColor: colors.primary,
-              transform: [{ scale: pulseAnim }],
-            },
+            { backgroundColor: bgColor + '44', transform: [{ scale: pulseAnim }] },
           ]}
         />
       )}
       <TouchableOpacity
-        style={[
-          styles.button,
-          {
-            backgroundColor: isListening ? colors.primary : colors.card,
-            borderColor: isListening ? colors.primary : colors.border,
-          },
-        ]}
+        style={[styles.button, { backgroundColor: bgColor }]}
         onPress={handlePress}
         activeOpacity={0.8}
       >
-        <Feather
-          name={isListening ? 'mic' : 'mic'}
-          size={24}
-          color={isListening ? colors.primaryForeground : colors.primary}
-        />
+        <MaterialCommunityIcons name={icon} size={24} color="#fff" />
       </TouchableOpacity>
     </View>
   );
@@ -73,32 +82,36 @@ export function FloatingMicButton({ onPress, isListening = false }: FloatingMicB
 
 const styles = StyleSheet.create({
   container: {
+    position: 'absolute',
+    bottom: Platform.OS === 'web' ? 80 : 72,
+    right: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
+    zIndex: 999,
   },
   pulse: {
     position: 'absolute',
     width: 64,
     height: 64,
     borderRadius: 32,
-    opacity: 0.2,
   },
   button: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.5,
     ...Platform.select({
       ios: {
         shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.15,
-        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.3,
+        shadowRadius: 6,
       },
-      android: { elevation: 6 },
+      android: { elevation: 8 },
+      web: {
+        boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
+      } as any,
     }),
   },
 });
