@@ -10,6 +10,8 @@ import { useColors } from '@/hooks/useColors';
 import { useApp } from '@/contexts/AppContext';
 import { LeadCard } from '@/components/LeadCard';
 import { MetricCard } from '@/components/MetricCard';
+import { CommissionDashboard } from '@/components/CommissionDashboard';
+import { getMonthlyCommissionStats } from '@/lib/commissionStats';
 import OnboardingWizard from '@/app/onboarding';
 
 function formatCurrency(n: number): string {
@@ -21,7 +23,7 @@ function formatCurrency(n: number): string {
 export default function DashboardScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { leads, settings, isLoading, refreshLeads, loadDemoData, estimateCommission, completeOnboarding } = useApp();
+  const { leads, deals, settings, isLoading, refreshLeads, refreshDeals, loadDemoData, estimateCommission, completeOnboarding } = useApp();
   const [refreshing, setRefreshing] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(settings.first_launch && leads.length === 0);
 
@@ -51,18 +53,14 @@ export default function DashboardScreen() {
     }, 0);
   }, [metrics.hotLeads, estimateCommission]);
 
-  const estimatedClosedCommission = useMemo(() => {
-    return metrics.soldLeads.reduce((sum, lead) => {
-      const avgInvoice = lead.budget * 0.92;
-      const est = estimateCommission(lead.budget, avgInvoice, 0);
-      return sum + est.commission;
-    }, 0);
-  }, [metrics.soldLeads, estimateCommission]);
-
   const followUpCompletion = useMemo(() => {
     if (metrics.pipelineLeads.length === 0) return 100;
     return Math.max(0, 100 - metrics.followUpRate);
   }, [metrics.pipelineLeads.length, metrics.followUpRate]);
+
+  const monthlyStats = useMemo(() => {
+    return getMonthlyCommissionStats(settings.commission_formula, deals, leads);
+  }, [settings.commission_formula, deals, leads]);
 
   const sortedLeads = useMemo(() => {
     return [...leads]
@@ -89,7 +87,7 @@ export default function DashboardScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await refreshLeads();
+    await Promise.all([refreshLeads(), refreshDeals()]);
     setRefreshing(false);
   };
 
@@ -177,7 +175,7 @@ export default function DashboardScreen() {
               ) : (
                 <MetricCard
                   label="Closed Won"
-                  value={metrics.closedWon.length}
+                  value={metrics.soldLeads.length}
                   icon={<Feather name="award" size={16} color={colors.primary} />}
                   accentColor={colors.primary}
                 />
@@ -215,21 +213,6 @@ export default function DashboardScreen() {
               />
             </View>
 
-            {settings.commission_formula && (estimatedPipelineCommission > 0 || estimatedClosedCommission > 0) && (
-              <View style={[styles.earningsCard, { backgroundColor: colors.card, borderColor: colors.primary + '33' }]}>
-                <View style={styles.earningsHeader}>
-                  <MaterialCommunityIcons name="cash-multiple" size={16} color={colors.primary} />
-                  <Text style={[styles.earningsLabel, { color: colors.primary }]}>Commission Outlook</Text>
-                </View>
-                <Text style={[styles.earningsAmount, { color: colors.foreground }]}>
-                  ~{formatCurrency(estimatedPipelineCommission + estimatedClosedCommission)}
-                </Text>
-                <Text style={[styles.earningsSub, { color: colors.mutedForeground }]}>
-                  Estimated from {metrics.hotLeads.length + metrics.soldLeads.length} tracked deal{metrics.hotLeads.length + metrics.soldLeads.length !== 1 ? 's' : ''} using your {settings.commission_formula.front_end_pct}% front formula
-                </Text>
-              </View>
-            )}
-
             <View style={[styles.aiCard, { backgroundColor: colors.card, borderColor: colors.primary + '44' }]}>
               <View style={styles.aiHeader}>
                 <View style={[styles.aiIconWrap, { backgroundColor: colors.primary + '22' }]}>
@@ -241,6 +224,8 @@ export default function DashboardScreen() {
               </View>
               <Text style={[styles.aiText, { color: colors.foreground }]}>{aiInsight}</Text>
             </View>
+
+            <CommissionDashboard formula={settings.commission_formula} stats={monthlyStats} />
 
             {metrics.needsFollowup.length > 0 && (
               <View style={styles.section}>
@@ -290,11 +275,6 @@ const styles = StyleSheet.create({
   addBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
   scroll: { paddingTop: 16, gap: 0 },
   metricsRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, marginBottom: 10 },
-  earningsCard: { marginHorizontal: 16, marginBottom: 12, borderRadius: 12, borderWidth: 1, padding: 14, gap: 4 },
-  earningsHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  earningsLabel: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },
-  earningsAmount: { fontSize: 28, fontWeight: '800' },
-  earningsSub: { fontSize: 12, lineHeight: 17 },
   aiCard: { marginHorizontal: 16, marginBottom: 16, borderRadius: 12, borderWidth: 1, padding: 14, gap: 8 },
   aiHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   aiIconWrap: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },

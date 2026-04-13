@@ -211,6 +211,11 @@ const TOOL_DECLARATIONS = [
     description: 'Get all saved long-term memories and preferences.',
     parameters: { type: 'object', properties: {}, required: [] },
   },
+  {
+    name: 'get_commission_progress',
+    description: 'Get a spoken summary of commission progress for the current month: units sold, total earned, bonus tier progress, spiff earnings, retro pay status. Use when user asks "What is my commission progress?", "How close am I to my bonus?", "How much have I made this month?", or "What do I need to hit my volume bonus?".',
+    parameters: { type: 'object', properties: {}, required: [] },
+  },
 ];
 
 // ─── tool executor ─────────────────────────────────────────────────────────────
@@ -371,6 +376,16 @@ async function executeTool(name: string, args: Record<string, unknown>): Promise
         const memories = await memoryDB.getAll();
         if (memories.length === 0) return 'No saved memories yet.';
         return memories.map((m) => `[${m.category}] ${m.content}`).join('\n');
+      }
+
+      case 'get_commission_progress': {
+        const { getMonthlyCommissionStats, formatCommissionProgressSpeech } = await import('./commissionStats');
+        const { localDB } = await import('./storage');
+        const settings = await localDB.settings.get();
+        const deals = await localDB.deals.getAll();
+        const leads = await localDB.leads.getAll();
+        const stats = getMonthlyCommissionStats(settings.commission_formula, deals, leads);
+        return formatCommissionProgressSpeech(settings.commission_formula, stats);
       }
 
       default:

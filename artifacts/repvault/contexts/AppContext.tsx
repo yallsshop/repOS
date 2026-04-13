@@ -19,6 +19,7 @@ interface AppContextType {
 
   refreshLeads: () => Promise<void>;
   refreshActivities: () => Promise<void>;
+  refreshDeals: () => Promise<void>;
   createLead: (lead: Omit<Lead, 'id' | 'created_at' | 'last_touch' | 'user_id'>) => Promise<Lead>;
   updateLead: (id: string, updates: Partial<Lead>) => Promise<void>;
   deleteLead: (id: string) => Promise<void>;
@@ -101,6 +102,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   async function refreshActivities() {
     const data = await localDB.activities.getAll();
     setActivities(data);
+  }
+
+  async function refreshDeals() {
+    const data = await localDB.deals.getAll();
+    setDeals(data);
   }
 
   async function createLead(lead: Omit<Lead, 'id' | 'created_at' | 'last_touch' | 'user_id'>): Promise<Lead> {
@@ -205,7 +211,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     <AppContext.Provider
       value={{
         leads, activities, deals, settings, isLoading, isDemoMode,
-        refreshLeads, refreshActivities,
+        refreshLeads, refreshActivities, refreshDeals,
         createLead, updateLead, deleteLead, createActivity,
         updateSettings, updateCommissionFormula, updateDealerFees, updateFollowUpSequence,
         estimateCommission, calcOTDPrice,
