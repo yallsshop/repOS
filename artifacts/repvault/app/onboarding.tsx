@@ -11,7 +11,7 @@ import * as FileSystem from 'expo-file-system';
 import { useColors } from '@/hooks/useColors';
 import { useApp } from '@/contexts/AppContext';
 import { sendGeminiMessage, parseCommissionPlan, CommissionParseMessage } from '@/lib/gemini';
-import { CommissionFormula } from '@/lib/supabase';
+import { CommissionFormula, VolumeBonus, RetroPay, TierBonus } from '@/lib/supabase';
 
 interface Props {
   onComplete: () => void;
@@ -40,7 +40,13 @@ interface PlaceDetails {
 }
 
 type CommissionMode = 'idle' | 'describe' | 'photo' | 'upload' | 'manual';
-type ParseState = 'idle' | 'loading' | 'question' | 'parsed' | 'approved';
+type ParseState = 'idle' | 'loading' | 'question' | 'parsed' | 'editing' | 'approved';
+
+interface SpiffRow { id: string; category: string; amount: string }
+interface VolumeBonusRow { id: string; units: string; bonusPerUnit: string }
+interface TierBonusRow { id: string; units: string; bonus: string }
+
+function makeId() { return Math.random().toString(36).slice(2); }
 
 function formatFieldLabel(key: string): string {
   const map: Record<string, string> = {
@@ -60,26 +66,51 @@ function formatFieldLabel(key: string): string {
 
 function formatFieldValue(key: string, value: unknown): string {
   if (value === null || value === undefined) return '—';
-  if (key === 'front_end_pct' || key === 'back_end_pct' || key === 'house_deal_split') {
-    return `${value}%`;
-  }
-  if (key === 'mini_flat' || key === 'pack_amount' || key === 'unit_bonus') {
-    return `$${value}`;
-  }
+  if (key === 'front_end_pct' || key === 'back_end_pct' || key === 'house_deal_split') return `${value}%`;
+  if (key === 'mini_flat' || key === 'pack_amount' || key === 'unit_bonus') return `$${value}`;
   if (key === 'tier_bonuses' && Array.isArray(value)) {
-    return (value as any[]).map((t) => `${t.units} units → $${t.bonus}`).join(', ');
+    return (value as TierBonus[]).map((t) => `${t.units} units → $${t.bonus}`).join(', ');
   }
   if (key === 'volume_bonuses' && Array.isArray(value)) {
-    return (value as any[]).map((v) => `${v.units}+ units → $${v.bonus_per_unit}/unit`).join(', ');
+    return (value as VolumeBonus[]).map((v) => `${v.units}+ units → $${v.bonus_per_unit}/unit`).join(', ');
   }
-  if (key === 'spiffs' && typeof value === 'object') {
+  if (key === 'spiffs' && typeof value === 'object' && value !== null) {
     return Object.entries(value as Record<string, number>).map(([k, v]) => `${k}: $${v}`).join(', ');
   }
-  if (key === 'retro_pay' && typeof value === 'object') {
-    const rp = value as any;
+  if (key === 'retro_pay' && typeof value === 'object' && value !== null) {
+    const rp = value as RetroPay;
     return `$${rp.amount} at ${rp.threshold_units} units`;
   }
   return String(value);
+}
+
+function parsedFormulaToEditState(formula: Partial<CommissionFormula>): {
+  editFrontPct: string; editBackPct: string; editMini: string; editPack: string;
+  editUnitBonus: string; editHouseSplit: string;
+  editSpiffs: SpiffRow[]; editVolumeBonuses: VolumeBonusRow[];
+  editRetroPay: { units: string; amount: string };
+  editTierBonuses: TierBonusRow[];
+} {
+  return {
+    editFrontPct: formula.front_end_pct !== undefined ? String(formula.front_end_pct) : '',
+    editBackPct: formula.back_end_pct !== undefined ? String(formula.back_end_pct) : '',
+    editMini: formula.mini_flat !== undefined ? String(formula.mini_flat) : '',
+    editPack: formula.pack_amount !== undefined ? String(formula.pack_amount) : '',
+    editUnitBonus: formula.unit_bonus !== undefined ? String(formula.unit_bonus) : '',
+    editHouseSplit: formula.house_deal_split !== undefined ? String(formula.house_deal_split) : '',
+    editSpiffs: formula.spiffs
+      ? Object.entries(formula.spiffs).map(([category, amount]) => ({ id: makeId(), category, amount: String(amount) }))
+      : [],
+    editVolumeBonuses: formula.volume_bonuses
+      ? formula.volume_bonuses.map((v) => ({ id: makeId(), units: String(v.units), bonusPerUnit: String(v.bonus_per_unit) }))
+      : [],
+    editRetroPay: formula.retro_pay
+      ? { units: String(formula.retro_pay.threshold_units), amount: String(formula.retro_pay.amount) }
+      : { units: '', amount: '' },
+    editTierBonuses: formula.tier_bonuses
+      ? formula.tier_bonuses.map((t) => ({ id: makeId(), units: String(t.units), bonus: String(t.bonus) }))
+      : [],
+  };
 }
 
 export default function OnboardingWizard({ onComplete }: Props) {
@@ -106,7 +137,17 @@ export default function OnboardingWizard({ onComplete }: Props) {
   const [currentQuestion, setCurrentQuestion] = useState('');
   const [questionReply, setQuestionReply] = useState('');
   const [parsedFormula, setParsedFormula] = useState<Partial<CommissionFormula> | null>(null);
-  const [parsedRawJson, setParsedRawJson] = useState('');
+
+  const [editFrontPct, setEditFrontPct] = useState('');
+  const [editBackPct, setEditBackPct] = useState('');
+  const [editMini, setEditMini] = useState('');
+  const [editPack, setEditPack] = useState('');
+  const [editUnitBonus, setEditUnitBonus] = useState('');
+  const [editHouseSplit, setEditHouseSplit] = useState('');
+  const [editSpiffs, setEditSpiffs] = useState<SpiffRow[]>([]);
+  const [editVolumeBonuses, setEditVolumeBonuses] = useState<VolumeBonusRow[]>([]);
+  const [editRetroPay, setEditRetroPay] = useState({ units: '', amount: '' });
+  const [editTierBonuses, setEditTierBonuses] = useState<TierBonusRow[]>([]);
 
   const [frontPct, setFrontPct] = useState(String(settings.commission_formula.front_end_pct));
   const [backPct, setBackPct] = useState(String(settings.commission_formula.back_end_pct));
@@ -122,21 +163,14 @@ export default function OnboardingWizard({ onComplete }: Props) {
   const [aiMessage, setAiMessage] = useState('');
 
   const fetchSuggestions = useCallback(async (query: string) => {
-    if (!PLACES_API_KEY || query.length < 2) {
-      setSuggestions([]);
-      return;
-    }
+    if (!PLACES_API_KEY || query.length < 2) { setSuggestions([]); return; }
     setSuggestionsLoading(true);
     try {
       const url = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(query)}&types=establishment&key=${PLACES_API_KEY}`;
       const resp = await fetch(url);
       const data = await resp.json();
       setSuggestions(data.predictions || []);
-    } catch {
-      setSuggestions([]);
-    } finally {
-      setSuggestionsLoading(false);
-    }
+    } catch { setSuggestions([]); } finally { setSuggestionsLoading(false); }
   }, []);
 
   const handleDealershipInput = (text: string) => {
@@ -155,19 +189,16 @@ export default function OnboardingWizard({ onComplete }: Props) {
       const resp = await fetch(url);
       const data = await resp.json();
       const r = data.result || {};
-      const details: PlaceDetails = {
+      setSelectedPlace({
         name: suggestion.structured_formatting.main_text,
         address: r.formatted_address || '',
         phone: r.formatted_phone_number || '',
         website: r.website || '',
         placeId: suggestion.place_id,
-      };
-      setSelectedPlace(details);
+      });
     } catch {
       setSelectedPlace({ name: suggestion.structured_formatting.main_text, address: '', phone: '', website: '', placeId: suggestion.place_id });
-    } finally {
-      setSuggestionsLoading(false);
-    }
+    } finally { setSuggestionsLoading(false); }
   };
 
   async function runParse(input: string, history: CommissionParseMessage[], imageBase64?: string, imageMimeType?: string) {
@@ -188,11 +219,11 @@ export default function OnboardingWizard({ onComplete }: Props) {
         newHistory.push({ role: 'model', text: result.rawJson || '{}' });
         setParseHistory(newHistory);
         setParsedFormula(result.formula as Partial<CommissionFormula>);
-        setParsedRawJson(result.rawJson || '{}');
         setParseState('parsed');
       }
-    } catch (e: any) {
-      Alert.alert('Parse error', e?.message || 'Could not analyze the plan. Please try again or enter manually.');
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'Could not analyze the plan.';
+      Alert.alert('Parse error', `${msg} Please try again or enter manually.`);
       setParseState('idle');
     }
   }
@@ -215,11 +246,7 @@ export default function OnboardingWizard({ onComplete }: Props) {
       Alert.alert('Camera permission needed', 'Please allow camera access to take a photo of your pay plan.');
       return;
     }
-    const result = await ImagePicker.launchCameraAsync({
-      base64: true,
-      quality: 0.85,
-      allowsEditing: false,
-    });
+    const result = await ImagePicker.launchCameraAsync({ base64: true, quality: 0.85, allowsEditing: false });
     if (result.canceled || !result.assets?.[0]) return;
     const asset = result.assets[0];
     const base64 = asset.base64 || '';
@@ -239,7 +266,7 @@ export default function OnboardingWizard({ onComplete }: Props) {
       const mimeType = asset.mimeType || 'application/pdf';
       let base64 = '';
       if (asset.uri) {
-        base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: 'base64' as any });
+        base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: 'base64' });
       }
       if (!base64) {
         Alert.alert('Could not read file', 'Please try a different file or use the photo option.');
@@ -247,41 +274,78 @@ export default function OnboardingWizard({ onComplete }: Props) {
       }
       setCommissionMode('upload');
       await runParse('Please analyze this pay plan document and extract my commission structure.', [], base64, mimeType);
-    } catch (e: any) {
-      Alert.alert('Upload failed', e?.message || 'Could not open file picker.');
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'Could not open file picker.';
+      Alert.alert('Upload failed', msg);
     }
   }
 
   function handleApproveParsed() {
-    if (parsedFormula) {
-      const base = settings.commission_formula;
-      const merged: CommissionFormula = {
-        ...base,
-        ...(parsedFormula.front_end_pct !== undefined ? { front_end_pct: parsedFormula.front_end_pct as number } : {}),
-        ...(parsedFormula.back_end_pct !== undefined ? { back_end_pct: parsedFormula.back_end_pct as number } : {}),
-        ...(parsedFormula.mini_flat !== undefined ? { mini_flat: parsedFormula.mini_flat as number } : {}),
-        ...(parsedFormula.pack_amount !== undefined ? { pack_amount: parsedFormula.pack_amount as number } : {}),
-        ...(parsedFormula.tier_bonuses !== undefined ? { tier_bonuses: parsedFormula.tier_bonuses as any[] } : {}),
-        ...(parsedFormula.volume_bonuses !== undefined ? { volume_bonuses: parsedFormula.volume_bonuses as any[] } : {}),
-        ...(parsedFormula.spiffs !== undefined ? { spiffs: parsedFormula.spiffs as any } : {}),
-        ...(parsedFormula.retro_pay !== undefined ? { retro_pay: parsedFormula.retro_pay as any } : {}),
-        ...(parsedFormula.unit_bonus !== undefined ? { unit_bonus: parsedFormula.unit_bonus as number } : {}),
-        ...(parsedFormula.house_deal_split !== undefined ? { house_deal_split: parsedFormula.house_deal_split as number } : {}),
-      };
-      updateCommissionFormula(merged);
-    }
+    if (!parsedFormula) return;
+    const base = settings.commission_formula;
+    const merged: CommissionFormula = {
+      ...base,
+      ...(parsedFormula.front_end_pct !== undefined ? { front_end_pct: parsedFormula.front_end_pct } : {}),
+      ...(parsedFormula.back_end_pct !== undefined ? { back_end_pct: parsedFormula.back_end_pct } : {}),
+      ...(parsedFormula.mini_flat !== undefined ? { mini_flat: parsedFormula.mini_flat } : {}),
+      ...(parsedFormula.pack_amount !== undefined ? { pack_amount: parsedFormula.pack_amount } : {}),
+      ...(parsedFormula.tier_bonuses !== undefined ? { tier_bonuses: parsedFormula.tier_bonuses } : {}),
+      ...(parsedFormula.volume_bonuses !== undefined ? { volume_bonuses: parsedFormula.volume_bonuses } : {}),
+      ...(parsedFormula.spiffs !== undefined ? { spiffs: parsedFormula.spiffs } : {}),
+      ...(parsedFormula.retro_pay !== undefined ? { retro_pay: parsedFormula.retro_pay } : {}),
+      ...(parsedFormula.unit_bonus !== undefined ? { unit_bonus: parsedFormula.unit_bonus } : {}),
+      ...(parsedFormula.house_deal_split !== undefined ? { house_deal_split: parsedFormula.house_deal_split } : {}),
+    };
+    updateCommissionFormula(merged);
     setParseState('approved');
   }
 
-  function handleEditManually() {
-    if (parsedFormula) {
-      if (parsedFormula.front_end_pct !== undefined) setFrontPct(String(parsedFormula.front_end_pct));
-      if (parsedFormula.back_end_pct !== undefined) setBackPct(String(parsedFormula.back_end_pct));
-      if (parsedFormula.mini_flat !== undefined) setMini(String(parsedFormula.mini_flat));
-      if (parsedFormula.pack_amount !== undefined) setPack(String(parsedFormula.pack_amount));
+  function handleOpenEdit() {
+    const formula = parsedFormula ?? {};
+    const state = parsedFormulaToEditState(formula);
+    setEditFrontPct(state.editFrontPct);
+    setEditBackPct(state.editBackPct);
+    setEditMini(state.editMini);
+    setEditPack(state.editPack);
+    setEditUnitBonus(state.editUnitBonus);
+    setEditHouseSplit(state.editHouseSplit);
+    setEditSpiffs(state.editSpiffs);
+    setEditVolumeBonuses(state.editVolumeBonuses);
+    setEditRetroPay(state.editRetroPay);
+    setEditTierBonuses(state.editTierBonuses);
+    setParseState('editing');
+  }
+
+  function handleSaveEdited() {
+    const spiffsObj: Record<string, number> = {};
+    for (const row of editSpiffs) {
+      if (row.category.trim()) spiffsObj[row.category.trim()] = parseFloat(row.amount) || 0;
     }
-    setCommissionMode('manual');
-    setParseState('idle');
+    const volumeBonuses: VolumeBonus[] = editVolumeBonuses
+      .filter((r) => r.units.trim())
+      .map((r) => ({ units: parseFloat(r.units) || 0, bonus_per_unit: parseFloat(r.bonusPerUnit) || 0 }));
+    const tierBonuses: TierBonus[] = editTierBonuses
+      .filter((r) => r.units.trim())
+      .map((r) => ({ units: parseFloat(r.units) || 0, bonus: parseFloat(r.bonus) || 0 }));
+    const retroPayObj: RetroPay | undefined =
+      editRetroPay.units.trim() && editRetroPay.amount.trim()
+        ? { threshold_units: parseFloat(editRetroPay.units) || 0, amount: parseFloat(editRetroPay.amount) || 0 }
+        : undefined;
+
+    const formula: CommissionFormula = {
+      front_end_pct: parseFloat(editFrontPct) || settings.commission_formula.front_end_pct,
+      back_end_pct: parseFloat(editBackPct) || settings.commission_formula.back_end_pct,
+      mini_flat: parseFloat(editMini) || settings.commission_formula.mini_flat,
+      pack_amount: parseFloat(editPack) || 0,
+      tier_bonuses: tierBonuses.length > 0 ? tierBonuses : settings.commission_formula.tier_bonuses,
+      ...(volumeBonuses.length > 0 ? { volume_bonuses: volumeBonuses } : {}),
+      ...(Object.keys(spiffsObj).length > 0 ? { spiffs: spiffsObj } : {}),
+      ...(retroPayObj ? { retro_pay: retroPayObj } : {}),
+      ...(editUnitBonus.trim() ? { unit_bonus: parseFloat(editUnitBonus) || 0 } : {}),
+      ...(editHouseSplit.trim() ? { house_deal_split: parseFloat(editHouseSplit) || 0 } : {}),
+    };
+    updateCommissionFormula(formula);
+    setParseState('approved');
   }
 
   async function handleAiParseForFees() {
@@ -304,17 +368,13 @@ export default function OnboardingWizard({ onComplete }: Props) {
       } else {
         setAiMessage("Couldn't parse that — please fill in the fields manually.");
       }
-    } catch {
-      setAiMessage('AI parsing failed. Please fill in manually.');
-    } finally {
-      setAiLoading(false);
-      setDescribeInput('');
-    }
+    } catch { setAiMessage('AI parsing failed. Please fill in manually.'); }
+    finally { setAiLoading(false); setDescribeInput(''); }
   }
 
   async function handleNext() {
     if (step === 0) {
-      const updates: any = {
+      const updates: Partial<typeof settings> = {
         rep_name: repName.trim(),
         dealership_name: PLACES_API_KEY && selectedPlace ? selectedPlace.name : dealershipQuery.trim(),
       };
@@ -334,9 +394,6 @@ export default function OnboardingWizard({ onComplete }: Props) {
           mini_flat: parseFloat(mini) || 150,
           pack_amount: parseFloat(pack) || 0,
         });
-      } else if (parseState === 'parsed' && parsedFormula) {
-        handleApproveParsed();
-      } else if (parseState === 'idle' && commissionMode === 'idle') {
       }
       setStep(2);
       setAiMessage('');
@@ -352,199 +409,121 @@ export default function OnboardingWizard({ onComplete }: Props) {
     }
   }
 
-  function handleSkip() {
-    completeOnboarding();
-    onComplete();
-  }
+  function handleSkip() { completeOnboarding(); onComplete(); }
 
   const isLast = step === 2;
-  const canProceedStep1 = commissionMode === 'idle' || commissionMode === 'manual' || parseState === 'approved' || parseState === 'parsed';
+  const canProceedStep1 = commissionMode === 'idle' || commissionMode === 'manual' || parseState === 'approved';
+
+  const cs = colors;
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <LinearGradient colors={[colors.primary + '22', colors.background]} style={styles.gradient} />
+    <View style={[S.container, { backgroundColor: cs.background }]}>
+      <LinearGradient colors={[cs.primary + '22', cs.background]} style={S.gradient} />
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={S.inner}>
+        <ScrollView contentContainerStyle={S.scroll} keyboardShouldPersistTaps="handled">
 
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.inner}>
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          <View style={styles.stepIndicator}>
+          <View style={S.stepIndicator}>
             {STEPS.map((_, i) => (
-              <View
-                key={i}
-                style={[
-                  styles.dot,
-                  { backgroundColor: i === step ? colors.primary : i < step ? colors.primary + '55' : colors.border },
-                  i === step && styles.dotActive,
-                ]}
-              />
+              <View key={i} style={[S.dot, { backgroundColor: i === step ? cs.primary : i < step ? cs.primary + '55' : cs.border }, i === step && S.dotActive]} />
             ))}
           </View>
 
-          <View style={[styles.iconWrap, { backgroundColor: colors.primary + '18' }]}>
-            <MaterialCommunityIcons name={STEPS[step].icon as any} size={44} color={colors.primary} />
+          <View style={[S.iconWrap, { backgroundColor: cs.primary + '18' }]}>
+            <MaterialCommunityIcons name={STEPS[step].icon as any} size={44} color={cs.primary} />
           </View>
-
-          <Text style={[styles.title, { color: colors.foreground }]}>{STEPS[step].title}</Text>
-          <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>{STEPS[step].subtitle}</Text>
+          <Text style={[S.title, { color: cs.foreground }]}>{STEPS[step].title}</Text>
+          <Text style={[S.subtitle, { color: cs.mutedForeground }]}>{STEPS[step].subtitle}</Text>
 
           {step === 0 && (
-            <View style={styles.fields}>
-              <View style={styles.field}>
-                <Text style={[styles.label, { color: colors.mutedForeground }]}>Your Name</Text>
-                <TextInput
-                  style={[styles.input, { backgroundColor: colors.card, color: colors.foreground, borderColor: colors.border }]}
-                  value={repName}
-                  onChangeText={setRepName}
-                  placeholder="e.g. Jake Martinez"
-                  placeholderTextColor={colors.mutedForeground}
-                />
+            <View style={S.fields}>
+              <View style={S.field}>
+                <Text style={[S.label, { color: cs.mutedForeground }]}>Your Name</Text>
+                <TextInput style={[S.input, { backgroundColor: cs.card, color: cs.foreground, borderColor: cs.border }]} value={repName} onChangeText={setRepName} placeholder="e.g. Jake Martinez" placeholderTextColor={cs.mutedForeground} />
               </View>
 
-              <View style={styles.field}>
-                <Text style={[styles.label, { color: colors.mutedForeground }]}>
-                  Dealership {PLACES_API_KEY ? '— search by name' : '— name'}
-                </Text>
+              <View style={S.field}>
+                <Text style={[S.label, { color: cs.mutedForeground }]}>Dealership {PLACES_API_KEY ? '— search by name' : '— name'}</Text>
 
                 {PLACES_API_KEY ? (
                   <>
-                    <View style={[styles.searchRow, { backgroundColor: colors.card, borderColor: selectedPlace ? colors.primary : colors.border }]}>
-                      <Feather name="search" size={16} color={colors.mutedForeground} style={{ marginLeft: 12 }} />
-                      <TextInput
-                        style={[styles.searchInput, { color: colors.foreground }]}
-                        value={dealershipQuery}
-                        onChangeText={handleDealershipInput}
-                        placeholder="e.g. Sunrise Toyota"
-                        placeholderTextColor={colors.mutedForeground}
-                        autoCorrect={false}
-                      />
-                      {suggestionsLoading && <ActivityIndicator size="small" color={colors.primary} style={{ marginRight: 12 }} />}
-                      {selectedPlace && !suggestionsLoading && (
-                        <Feather name="check-circle" size={18} color={colors.success} style={{ marginRight: 12 }} />
-                      )}
+                    <View style={[S.searchRow, { backgroundColor: cs.card, borderColor: selectedPlace ? cs.primary : cs.border }]}>
+                      <Feather name="search" size={16} color={cs.mutedForeground} style={{ marginLeft: 12 }} />
+                      <TextInput style={[S.searchInput, { color: cs.foreground }]} value={dealershipQuery} onChangeText={handleDealershipInput} placeholder="e.g. Sunrise Toyota" placeholderTextColor={cs.mutedForeground} autoCorrect={false} />
+                      {suggestionsLoading && <ActivityIndicator size="small" color={cs.primary} style={{ marginRight: 12 }} />}
+                      {selectedPlace && !suggestionsLoading && <Feather name="check-circle" size={18} color={cs.success} style={{ marginRight: 12 }} />}
                     </View>
-
                     {suggestions.length > 0 && (
-                      <View style={[styles.suggestionList, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                      <View style={[S.suggestionList, { backgroundColor: cs.card, borderColor: cs.border }]}>
                         {suggestions.slice(0, 5).map((s) => (
-                          <TouchableOpacity
-                            key={s.place_id}
-                            style={[styles.suggestionItem, { borderBottomColor: colors.border }]}
-                            onPress={() => handleSelectPlace(s)}
-                          >
-                            <Feather name="map-pin" size={14} color={colors.mutedForeground} />
+                          <TouchableOpacity key={s.place_id} style={[S.suggestionItem, { borderBottomColor: cs.border }]} onPress={() => handleSelectPlace(s)}>
+                            <Feather name="map-pin" size={14} color={cs.mutedForeground} />
                             <View style={{ flex: 1, marginLeft: 8 }}>
-                              <Text style={[styles.suggestionMain, { color: colors.foreground }]}>
-                                {s.structured_formatting.main_text}
-                              </Text>
-                              <Text style={[styles.suggestionSub, { color: colors.mutedForeground }]}>
-                                {s.structured_formatting.secondary_text}
-                              </Text>
+                              <Text style={[S.suggestionMain, { color: cs.foreground }]}>{s.structured_formatting.main_text}</Text>
+                              <Text style={[S.suggestionSub, { color: cs.mutedForeground }]}>{s.structured_formatting.secondary_text}</Text>
                             </View>
                           </TouchableOpacity>
                         ))}
                       </View>
                     )}
-
                     {selectedPlace && (
-                      <View style={[styles.placeChips, { backgroundColor: colors.primary + '12', borderColor: colors.primary + '30' }]}>
-                        {selectedPlace.address ? (
-                          <View style={styles.chip}>
-                            <Feather name="map-pin" size={12} color={colors.primary} />
-                            <Text style={[styles.chipText, { color: colors.foreground }]} numberOfLines={1}>{selectedPlace.address}</Text>
-                          </View>
-                        ) : null}
-                        {selectedPlace.phone ? (
-                          <View style={styles.chip}>
-                            <Feather name="phone" size={12} color={colors.primary} />
-                            <Text style={[styles.chipText, { color: colors.foreground }]}>{selectedPlace.phone}</Text>
-                          </View>
-                        ) : null}
-                        {selectedPlace.website ? (
-                          <View style={styles.chip}>
-                            <Feather name="globe" size={12} color={colors.primary} />
-                            <Text style={[styles.chipText, { color: colors.foreground }]} numberOfLines={1}>{selectedPlace.website}</Text>
-                          </View>
-                        ) : null}
+                      <View style={[S.placeChips, { backgroundColor: cs.primary + '12', borderColor: cs.primary + '30' }]}>
+                        {selectedPlace.address ? <View style={S.chip}><Feather name="map-pin" size={12} color={cs.primary} /><Text style={[S.chipText, { color: cs.foreground }]} numberOfLines={1}>{selectedPlace.address}</Text></View> : null}
+                        {selectedPlace.phone ? <View style={S.chip}><Feather name="phone" size={12} color={cs.primary} /><Text style={[S.chipText, { color: cs.foreground }]}>{selectedPlace.phone}</Text></View> : null}
+                        {selectedPlace.website ? <View style={S.chip}><Feather name="globe" size={12} color={cs.primary} /><Text style={[S.chipText, { color: cs.foreground }]} numberOfLines={1}>{selectedPlace.website}</Text></View> : null}
                       </View>
                     )}
                   </>
                 ) : (
-                  <TextInput
-                    style={[styles.input, { backgroundColor: colors.card, color: colors.foreground, borderColor: colors.border }]}
-                    value={dealershipQuery}
-                    onChangeText={setDealershipQuery}
-                    placeholder="e.g. Sunrise Toyota"
-                    placeholderTextColor={colors.mutedForeground}
-                  />
+                  <TextInput style={[S.input, { backgroundColor: cs.card, color: cs.foreground, borderColor: cs.border }]} value={dealershipQuery} onChangeText={setDealershipQuery} placeholder="e.g. Sunrise Toyota" placeholderTextColor={cs.mutedForeground} />
                 )}
               </View>
 
               {!PLACES_API_KEY && (
-                <View style={[styles.infoBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                  <Feather name="info" size={13} color={colors.mutedForeground} />
-                  <Text style={[styles.infoText, { color: colors.mutedForeground }]}>
-                    Add a Google Places API key to enable smart dealership lookup with address, phone, and website auto-fill.
-                  </Text>
+                <View style={[S.infoBox, { backgroundColor: cs.card, borderColor: cs.border }]}>
+                  <Feather name="info" size={13} color={cs.mutedForeground} />
+                  <Text style={[S.infoText, { color: cs.mutedForeground }]}>Add a Google Places API key to enable smart dealership lookup with address, phone, and website auto-fill.</Text>
                 </View>
               )}
             </View>
           )}
 
           {step === 1 && (
-            <View style={styles.fields}>
-              {commissionMode === 'idle' && (
+            <View style={S.fields}>
+              {commissionMode === 'idle' && parseState === 'idle' && (
                 <>
-                  <Text style={[styles.modeLabel, { color: colors.mutedForeground }]}>
-                    How would you like to set up your commission plan?
-                  </Text>
+                  <Text style={[S.modeLabel, { color: cs.mutedForeground }]}>How would you like to set up your commission plan?</Text>
                   {settings.gemini_api_key ? (
-                    <View style={styles.modeGrid}>
-                      <TouchableOpacity
-                        style={[styles.modeTile, { backgroundColor: colors.card, borderColor: colors.primary + '44' }]}
-                        onPress={() => setCommissionMode('describe')}
-                      >
-                        <MaterialCommunityIcons name="text-box-outline" size={28} color={colors.primary} />
-                        <Text style={[styles.modeTileTitle, { color: colors.foreground }]}>Describe it</Text>
-                        <Text style={[styles.modeTileSub, { color: colors.mutedForeground }]}>Type or paste your plan in plain English</Text>
+                    <View style={S.modeGrid}>
+                      <TouchableOpacity style={[S.modeTile, { backgroundColor: cs.card, borderColor: cs.primary + '44' }]} onPress={() => setCommissionMode('describe')}>
+                        <MaterialCommunityIcons name="text-box-outline" size={28} color={cs.primary} />
+                        <Text style={[S.modeTileTitle, { color: cs.foreground }]}>Describe it</Text>
+                        <Text style={[S.modeTileSub, { color: cs.mutedForeground }]}>Type your plan in plain English</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[styles.modeTile, { backgroundColor: colors.card, borderColor: colors.primary + '44' }]}
-                        onPress={handleTakePhoto}
-                      >
-                        <MaterialCommunityIcons name="camera-outline" size={28} color={colors.primary} />
-                        <Text style={[styles.modeTileTitle, { color: colors.foreground }]}>Take a photo</Text>
-                        <Text style={[styles.modeTileSub, { color: colors.mutedForeground }]}>Snap your pay plan sheet</Text>
+                      <TouchableOpacity style={[S.modeTile, { backgroundColor: cs.card, borderColor: cs.primary + '44' }]} onPress={handleTakePhoto}>
+                        <MaterialCommunityIcons name="camera-outline" size={28} color={cs.primary} />
+                        <Text style={[S.modeTileTitle, { color: cs.foreground }]}>Take a photo</Text>
+                        <Text style={[S.modeTileSub, { color: cs.mutedForeground }]}>Snap your pay plan sheet</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[styles.modeTile, { backgroundColor: colors.card, borderColor: colors.primary + '44' }]}
-                        onPress={handleUploadFile}
-                      >
-                        <MaterialCommunityIcons name="file-upload-outline" size={28} color={colors.primary} />
-                        <Text style={[styles.modeTileTitle, { color: colors.foreground }]}>Upload file</Text>
-                        <Text style={[styles.modeTileSub, { color: colors.mutedForeground }]}>Image or PDF of your plan</Text>
+                      <TouchableOpacity style={[S.modeTile, { backgroundColor: cs.card, borderColor: cs.primary + '44' }]} onPress={handleUploadFile}>
+                        <MaterialCommunityIcons name="file-upload-outline" size={28} color={cs.primary} />
+                        <Text style={[S.modeTileTitle, { color: cs.foreground }]}>Upload file</Text>
+                        <Text style={[S.modeTileSub, { color: cs.mutedForeground }]}>Image or PDF of your plan</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[styles.modeTile, { backgroundColor: colors.card, borderColor: colors.border }]}
-                        onPress={() => setCommissionMode('manual')}
-                      >
-                        <MaterialCommunityIcons name="pencil-outline" size={28} color={colors.mutedForeground} />
-                        <Text style={[styles.modeTileTitle, { color: colors.foreground }]}>Enter manually</Text>
-                        <Text style={[styles.modeTileSub, { color: colors.mutedForeground }]}>Type in each field yourself</Text>
+                      <TouchableOpacity style={[S.modeTile, { backgroundColor: cs.card, borderColor: cs.border }]} onPress={() => setCommissionMode('manual')}>
+                        <MaterialCommunityIcons name="pencil-outline" size={28} color={cs.mutedForeground} />
+                        <Text style={[S.modeTileTitle, { color: cs.foreground }]}>Enter manually</Text>
+                        <Text style={[S.modeTileSub, { color: cs.mutedForeground }]}>Type in each field yourself</Text>
                       </TouchableOpacity>
                     </View>
                   ) : (
                     <>
-                      <View style={[styles.infoBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                        <Feather name="zap" size={13} color={colors.warning} />
-                        <Text style={[styles.infoText, { color: colors.mutedForeground }]}>
-                          Add your Gemini API key in Settings to unlock AI plan parsing (photo, upload, describe). Continue manually for now.
-                        </Text>
+                      <View style={[S.infoBox, { backgroundColor: cs.card, borderColor: cs.border }]}>
+                        <Feather name="zap" size={13} color={cs.warning} />
+                        <Text style={[S.infoText, { color: cs.mutedForeground }]}>Add your Gemini API key in Settings to unlock AI plan parsing. Continue manually for now.</Text>
                       </View>
-                      <TouchableOpacity
-                        style={[styles.manualBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-                        onPress={() => setCommissionMode('manual')}
-                      >
-                        <MaterialCommunityIcons name="pencil-outline" size={20} color={colors.primary} />
-                        <Text style={[styles.manualBtnText, { color: colors.primary }]}>Enter manually</Text>
+                      <TouchableOpacity style={[S.manualBtn, { backgroundColor: cs.card, borderColor: cs.border }]} onPress={() => setCommissionMode('manual')}>
+                        <MaterialCommunityIcons name="pencil-outline" size={20} color={cs.primary} />
+                        <Text style={[S.manualBtnText, { color: cs.primary }]}>Enter manually</Text>
                       </TouchableOpacity>
                     </>
                   )}
@@ -552,163 +531,218 @@ export default function OnboardingWizard({ onComplete }: Props) {
               )}
 
               {commissionMode === 'describe' && parseState === 'idle' && (
-                <View style={[styles.aiBox, { backgroundColor: colors.card, borderColor: colors.primary + '33' }]}>
-                  <View style={styles.aiBoxHeader}>
-                    <MaterialCommunityIcons name="robot-outline" size={16} color={colors.primary} />
-                    <Text style={[styles.aiBoxTitle, { color: colors.primary }]}>Describe your pay plan</Text>
+                <View style={[S.aiBox, { backgroundColor: cs.card, borderColor: cs.primary + '33' }]}>
+                  <View style={S.aiBoxHeader}>
+                    <MaterialCommunityIcons name="robot-outline" size={16} color={cs.primary} />
+                    <Text style={[S.aiBoxTitle, { color: cs.primary }]}>Describe your pay plan</Text>
                   </View>
-                  <Text style={[styles.aiBoxHint, { color: colors.mutedForeground }]}>
-                    Use plain English — e.g. "25% front, 5% back, $150 mini, $500 pack. $100 bonus per unit over 10, $200 at 15. $200 spiff on all trucks."
-                  </Text>
-                  <TextInput
-                    style={[styles.describeInput, { backgroundColor: colors.muted, color: colors.foreground, borderColor: colors.border }]}
-                    value={describeInput}
-                    onChangeText={setDescribeInput}
-                    placeholder="Describe your full commission plan here..."
-                    placeholderTextColor={colors.mutedForeground}
-                    multiline
-                    numberOfLines={5}
-                    textAlignVertical="top"
-                  />
-                  <View style={styles.aiActionRow}>
-                    <TouchableOpacity style={[styles.backBtn, { borderColor: colors.border }]} onPress={() => setCommissionMode('idle')}>
-                      <Text style={[styles.backBtnText, { color: colors.mutedForeground }]}>Back</Text>
+                  <Text style={[S.aiBoxHint, { color: cs.mutedForeground }]}>Plain English — e.g. "25% front, 5% back, $150 mini, $500 pack. Bonus at 10 and 15 units. $200 spiff on trucks."</Text>
+                  <TextInput style={[S.describeInput, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={describeInput} onChangeText={setDescribeInput} placeholder="Describe your full commission plan here..." placeholderTextColor={cs.mutedForeground} multiline numberOfLines={5} textAlignVertical="top" />
+                  <View style={S.aiActionRow}>
+                    <TouchableOpacity style={[S.backBtn, { borderColor: cs.border }]} onPress={() => setCommissionMode('idle')}>
+                      <Text style={[S.backBtnText, { color: cs.mutedForeground }]}>Back</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.analyzeBtn, { backgroundColor: colors.primary }]}
-                      onPress={handleDescribeAnalyze}
-                      disabled={!describeInput.trim()}
-                    >
-                      <Feather name="zap" size={16} color={colors.primaryForeground} />
-                      <Text style={[styles.analyzeBtnText, { color: colors.primaryForeground }]}>Analyze Plan</Text>
+                    <TouchableOpacity style={[S.analyzeBtn, { backgroundColor: cs.primary }]} onPress={handleDescribeAnalyze} disabled={!describeInput.trim()}>
+                      <Feather name="zap" size={16} color={cs.primaryForeground} />
+                      <Text style={[S.analyzeBtnText, { color: cs.primaryForeground }]}>Analyze Plan</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
               )}
 
-              {(parseState === 'loading') && (
-                <View style={[styles.loadingBox, { backgroundColor: colors.card, borderColor: colors.primary + '33' }]}>
-                  <ActivityIndicator size="large" color={colors.primary} />
-                  <Text style={[styles.loadingText, { color: colors.foreground }]}>Analyzing your pay plan...</Text>
-                  <Text style={[styles.loadingSub, { color: colors.mutedForeground }]}>Gemini AI is reading your commission structure</Text>
+              {parseState === 'loading' && (
+                <View style={[S.loadingBox, { backgroundColor: cs.card, borderColor: cs.primary + '33' }]}>
+                  <ActivityIndicator size="large" color={cs.primary} />
+                  <Text style={[S.loadingText, { color: cs.foreground }]}>Analyzing your pay plan...</Text>
+                  <Text style={[S.loadingSub, { color: cs.mutedForeground }]}>Gemini AI is reading your commission structure</Text>
                 </View>
               )}
 
               {parseState === 'question' && (
-                <View style={[styles.chatBox, { backgroundColor: colors.card, borderColor: colors.primary + '33' }]}>
-                  <View style={styles.aiBoxHeader}>
-                    <MaterialCommunityIcons name="robot-outline" size={16} color={colors.primary} />
-                    <Text style={[styles.aiBoxTitle, { color: colors.primary }]}>AI needs clarification</Text>
+                <View style={[S.chatBox, { backgroundColor: cs.card, borderColor: cs.primary + '33' }]}>
+                  <View style={S.aiBoxHeader}>
+                    <MaterialCommunityIcons name="robot-outline" size={16} color={cs.primary} />
+                    <Text style={[S.aiBoxTitle, { color: cs.primary }]}>AI needs clarification</Text>
                   </View>
-                  <View style={[styles.questionBubble, { backgroundColor: colors.primary + '18' }]}>
-                    <Text style={[styles.questionText, { color: colors.foreground }]}>{currentQuestion}</Text>
+                  <View style={[S.questionBubble, { backgroundColor: cs.primary + '18' }]}>
+                    <Text style={[S.questionText, { color: cs.foreground }]}>{currentQuestion}</Text>
                   </View>
-                  <TextInput
-                    style={[styles.replyInput, { backgroundColor: colors.muted, color: colors.foreground, borderColor: colors.border }]}
-                    value={questionReply}
-                    onChangeText={setQuestionReply}
-                    placeholder="Your answer..."
-                    placeholderTextColor={colors.mutedForeground}
-                    multiline
-                    autoFocus
-                  />
-                  <TouchableOpacity
-                    style={[styles.analyzeBtn, { backgroundColor: colors.primary }]}
-                    onPress={handleAnswerQuestion}
-                    disabled={!questionReply.trim()}
-                  >
-                    <Feather name="send" size={16} color={colors.primaryForeground} />
-                    <Text style={[styles.analyzeBtnText, { color: colors.primaryForeground }]}>Send Answer</Text>
+                  <TextInput style={[S.replyInput, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={questionReply} onChangeText={setQuestionReply} placeholder="Your answer..." placeholderTextColor={cs.mutedForeground} multiline autoFocus />
+                  <TouchableOpacity style={[S.analyzeBtn, { backgroundColor: cs.primary }]} onPress={handleAnswerQuestion} disabled={!questionReply.trim()}>
+                    <Feather name="send" size={16} color={cs.primaryForeground} />
+                    <Text style={[S.analyzeBtnText, { color: cs.primaryForeground }]}>Send Answer</Text>
                   </TouchableOpacity>
                 </View>
               )}
 
               {parseState === 'parsed' && parsedFormula && (
-                <View style={[styles.parsedBox, { backgroundColor: colors.card, borderColor: colors.success + '44' }]}>
-                  <View style={styles.aiBoxHeader}>
-                    <Feather name="check-circle" size={16} color={colors.success} />
-                    <Text style={[styles.aiBoxTitle, { color: colors.success }]}>Plan parsed — does this look right?</Text>
+                <View style={[S.parsedBox, { backgroundColor: cs.card, borderColor: cs.success + '44' }]}>
+                  <View style={S.aiBoxHeader}>
+                    <Feather name="check-circle" size={16} color={cs.success} />
+                    <Text style={[S.aiBoxTitle, { color: cs.success }]}>Plan parsed — does this look right?</Text>
                   </View>
-                  {Object.entries(parsedFormula)
-                    .filter(([, v]) => v !== undefined && v !== null)
-                    .map(([key, value]) => (
-                      <View key={key} style={[styles.parsedRow, { borderBottomColor: colors.border }]}>
-                        <Text style={[styles.parsedKey, { color: colors.mutedForeground }]}>{formatFieldLabel(key)}</Text>
-                        <Text style={[styles.parsedVal, { color: colors.foreground }]}>{formatFieldValue(key, value)}</Text>
-                      </View>
-                    ))}
-                  <View style={styles.parsedActions}>
-                    <TouchableOpacity
-                      style={[styles.editBtn, { borderColor: colors.border }]}
-                      onPress={handleEditManually}
-                    >
-                      <Feather name="edit-2" size={14} color={colors.mutedForeground} />
-                      <Text style={[styles.editBtnText, { color: colors.mutedForeground }]}>Edit</Text>
+                  {Object.entries(parsedFormula).filter(([, v]) => v !== undefined && v !== null).map(([key, value]) => (
+                    <View key={key} style={[S.parsedRow, { borderBottomColor: cs.border }]}>
+                      <Text style={[S.parsedKey, { color: cs.mutedForeground }]}>{formatFieldLabel(key)}</Text>
+                      <Text style={[S.parsedVal, { color: cs.foreground }]}>{formatFieldValue(key, value)}</Text>
+                    </View>
+                  ))}
+                  <View style={S.parsedActions}>
+                    <TouchableOpacity style={[S.editBtn, { borderColor: cs.border }]} onPress={handleOpenEdit}>
+                      <Feather name="edit-2" size={14} color={cs.mutedForeground} />
+                      <Text style={[S.editBtnText, { color: cs.mutedForeground }]}>Edit</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.approveBtn, { backgroundColor: colors.success }]}
-                      onPress={handleApproveParsed}
-                    >
+                    <TouchableOpacity style={[S.approveBtn, { backgroundColor: cs.success }]} onPress={handleApproveParsed}>
                       <Feather name="check" size={16} color="#fff" />
-                      <Text style={styles.approveBtnText}>Looks right!</Text>
+                      <Text style={S.approveBtnText}>Looks right!</Text>
                     </TouchableOpacity>
                   </View>
+                </View>
+              )}
+
+              {parseState === 'editing' && (
+                <View style={[S.editBox, { backgroundColor: cs.card, borderColor: cs.primary + '33' }]}>
+                  <View style={S.aiBoxHeader}>
+                    <Feather name="edit-2" size={16} color={cs.primary} />
+                    <Text style={[S.aiBoxTitle, { color: cs.primary }]}>Edit your commission plan</Text>
+                  </View>
+
+                  <Text style={[S.editSectionLabel, { color: cs.mutedForeground }]}>Base Rates</Text>
+                  <View style={S.row2}>
+                    <View style={[S.field, { flex: 1 }]}>
+                      <Text style={[S.label, { color: cs.mutedForeground }]}>Front-End %</Text>
+                      <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={editFrontPct} onChangeText={setEditFrontPct} keyboardType="decimal-pad" placeholder="25" placeholderTextColor={cs.mutedForeground} />
+                    </View>
+                    <View style={[S.field, { flex: 1 }]}>
+                      <Text style={[S.label, { color: cs.mutedForeground }]}>Back-End %</Text>
+                      <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={editBackPct} onChangeText={setEditBackPct} keyboardType="decimal-pad" placeholder="5" placeholderTextColor={cs.mutedForeground} />
+                    </View>
+                  </View>
+                  <View style={S.row2}>
+                    <View style={[S.field, { flex: 1 }]}>
+                      <Text style={[S.label, { color: cs.mutedForeground }]}>Mini Flat ($)</Text>
+                      <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={editMini} onChangeText={setEditMini} keyboardType="decimal-pad" placeholder="150" placeholderTextColor={cs.mutedForeground} />
+                    </View>
+                    <View style={[S.field, { flex: 1 }]}>
+                      <Text style={[S.label, { color: cs.mutedForeground }]}>Pack ($)</Text>
+                      <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={editPack} onChangeText={setEditPack} keyboardType="decimal-pad" placeholder="500" placeholderTextColor={cs.mutedForeground} />
+                    </View>
+                  </View>
+
+                  <Text style={[S.editSectionLabel, { color: cs.mutedForeground }]}>Per-Unit &amp; House Deals</Text>
+                  <View style={S.row2}>
+                    <View style={[S.field, { flex: 1 }]}>
+                      <Text style={[S.label, { color: cs.mutedForeground }]}>Unit Bonus ($)</Text>
+                      <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={editUnitBonus} onChangeText={setEditUnitBonus} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={cs.mutedForeground} />
+                    </View>
+                    <View style={[S.field, { flex: 1 }]}>
+                      <Text style={[S.label, { color: cs.mutedForeground }]}>House Deal %</Text>
+                      <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={editHouseSplit} onChangeText={setEditHouseSplit} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={cs.mutedForeground} />
+                    </View>
+                  </View>
+
+                  <Text style={[S.editSectionLabel, { color: cs.mutedForeground }]}>Volume / Tier Bonuses</Text>
+                  {editVolumeBonuses.map((row, i) => (
+                    <View key={row.id} style={S.arrayRow}>
+                      <View style={[S.field, { flex: 1 }]}>
+                        {i === 0 && <Text style={[S.label, { color: cs.mutedForeground }]}>Units threshold</Text>}
+                        <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={row.units} onChangeText={(v) => setEditVolumeBonuses((p) => p.map((r) => r.id === row.id ? { ...r, units: v } : r))} keyboardType="decimal-pad" placeholder="10" placeholderTextColor={cs.mutedForeground} />
+                      </View>
+                      <View style={[S.field, { flex: 1 }]}>
+                        {i === 0 && <Text style={[S.label, { color: cs.mutedForeground }]}>$ per unit extra</Text>}
+                        <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={row.bonusPerUnit} onChangeText={(v) => setEditVolumeBonuses((p) => p.map((r) => r.id === row.id ? { ...r, bonusPerUnit: v } : r))} keyboardType="decimal-pad" placeholder="50" placeholderTextColor={cs.mutedForeground} />
+                      </View>
+                      <TouchableOpacity onPress={() => setEditVolumeBonuses((p) => p.filter((r) => r.id !== row.id))} style={S.deleteBtn}>
+                        <Feather name="x" size={14} color={cs.destructive} />
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                  <TouchableOpacity style={[S.addRowBtn, { borderColor: cs.border }]} onPress={() => setEditVolumeBonuses((p) => [...p, { id: makeId(), units: '', bonusPerUnit: '' }])}>
+                    <Feather name="plus" size={14} color={cs.primary} />
+                    <Text style={[S.addRowBtnText, { color: cs.primary }]}>Add volume bonus tier</Text>
+                  </TouchableOpacity>
+
+                  <Text style={[S.editSectionLabel, { color: cs.mutedForeground }]}>Retro Pay</Text>
+                  <View style={S.row2}>
+                    <View style={[S.field, { flex: 1 }]}>
+                      <Text style={[S.label, { color: cs.mutedForeground }]}>At units</Text>
+                      <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={editRetroPay.units} onChangeText={(v) => setEditRetroPay((p) => ({ ...p, units: v }))} keyboardType="decimal-pad" placeholder="15" placeholderTextColor={cs.mutedForeground} />
+                    </View>
+                    <View style={[S.field, { flex: 1 }]}>
+                      <Text style={[S.label, { color: cs.mutedForeground }]}>Retro amount ($)</Text>
+                      <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={editRetroPay.amount} onChangeText={(v) => setEditRetroPay((p) => ({ ...p, amount: v }))} keyboardType="decimal-pad" placeholder="500" placeholderTextColor={cs.mutedForeground} />
+                    </View>
+                  </View>
+
+                  <Text style={[S.editSectionLabel, { color: cs.mutedForeground }]}>Spiff Bonuses</Text>
+                  {editSpiffs.map((row, i) => (
+                    <View key={row.id} style={S.arrayRow}>
+                      <View style={[S.field, { flex: 2 }]}>
+                        {i === 0 && <Text style={[S.label, { color: cs.mutedForeground }]}>Vehicle type</Text>}
+                        <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={row.category} onChangeText={(v) => setEditSpiffs((p) => p.map((r) => r.id === row.id ? { ...r, category: v } : r))} placeholder="e.g. pickup trucks" placeholderTextColor={cs.mutedForeground} />
+                      </View>
+                      <View style={[S.field, { flex: 1 }]}>
+                        {i === 0 && <Text style={[S.label, { color: cs.mutedForeground }]}>$ each</Text>}
+                        <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={row.amount} onChangeText={(v) => setEditSpiffs((p) => p.map((r) => r.id === row.id ? { ...r, amount: v } : r))} keyboardType="decimal-pad" placeholder="200" placeholderTextColor={cs.mutedForeground} />
+                      </View>
+                      <TouchableOpacity onPress={() => setEditSpiffs((p) => p.filter((r) => r.id !== row.id))} style={S.deleteBtn}>
+                        <Feather name="x" size={14} color={cs.destructive} />
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                  <TouchableOpacity style={[S.addRowBtn, { borderColor: cs.border }]} onPress={() => setEditSpiffs((p) => [...p, { id: makeId(), category: '', amount: '' }])}>
+                    <Feather name="plus" size={14} color={cs.primary} />
+                    <Text style={[S.addRowBtnText, { color: cs.primary }]}>Add spiff</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity style={[S.saveEditBtn, { backgroundColor: cs.primary }]} onPress={handleSaveEdited}>
+                    <Feather name="save" size={16} color={cs.primaryForeground} />
+                    <Text style={[S.saveEditBtnText, { color: cs.primaryForeground }]}>Save Plan</Text>
+                  </TouchableOpacity>
                 </View>
               )}
 
               {parseState === 'approved' && (
-                <View style={[styles.approvedBanner, { backgroundColor: colors.success + '18', borderColor: colors.success + '44' }]}>
-                  <Feather name="check-circle" size={22} color={colors.success} />
+                <View style={[S.approvedBanner, { backgroundColor: cs.success + '18', borderColor: cs.success + '44' }]}>
+                  <Feather name="check-circle" size={22} color={cs.success} />
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.approvedTitle, { color: colors.success }]}>Commission plan saved!</Text>
-                    <Text style={[styles.approvedSub, { color: colors.mutedForeground }]}>Tap Next to continue with dealer fees.</Text>
+                    <Text style={[S.approvedTitle, { color: cs.success }]}>Commission plan saved!</Text>
+                    <Text style={[S.approvedSub, { color: cs.mutedForeground }]}>Tap Next to continue with dealer fees.</Text>
                   </View>
                 </View>
               )}
 
-              {commissionMode === 'manual' && (
+              {commissionMode === 'manual' && parseState !== 'editing' && parseState !== 'approved' && (
                 <View style={{ gap: 10 }}>
-                  <View style={styles.aiBoxHeader}>
-                    <MaterialCommunityIcons name="pencil-outline" size={16} color={colors.mutedForeground} />
-                    <Text style={[styles.aiBoxTitle, { color: colors.mutedForeground }]}>Manual entry</Text>
+                  <View style={S.aiBoxHeader}>
+                    <MaterialCommunityIcons name="pencil-outline" size={16} color={cs.mutedForeground} />
+                    <Text style={[S.aiBoxTitle, { color: cs.mutedForeground }]}>Manual entry</Text>
                     <TouchableOpacity onPress={() => { setCommissionMode('idle'); setParseState('idle'); }}>
-                      <Feather name="x" size={16} color={colors.mutedForeground} />
+                      <Feather name="x" size={16} color={cs.mutedForeground} />
                     </TouchableOpacity>
                   </View>
-                  <View style={styles.row2}>
-                    <View style={[styles.field, { flex: 1 }]}>
-                      <Text style={[styles.label, { color: colors.mutedForeground }]}>Front-End %</Text>
-                      <TextInput
-                        style={[styles.input, { backgroundColor: colors.card, color: colors.foreground, borderColor: colors.border }]}
-                        value={frontPct} onChangeText={setFrontPct} keyboardType="decimal-pad" placeholder="25" placeholderTextColor={colors.mutedForeground}
-                      />
+                  <View style={S.row2}>
+                    <View style={[S.field, { flex: 1 }]}>
+                      <Text style={[S.label, { color: cs.mutedForeground }]}>Front-End %</Text>
+                      <TextInput style={[S.input, { backgroundColor: cs.card, color: cs.foreground, borderColor: cs.border }]} value={frontPct} onChangeText={setFrontPct} keyboardType="decimal-pad" placeholder="25" placeholderTextColor={cs.mutedForeground} />
                     </View>
-                    <View style={[styles.field, { flex: 1 }]}>
-                      <Text style={[styles.label, { color: colors.mutedForeground }]}>Back-End %</Text>
-                      <TextInput
-                        style={[styles.input, { backgroundColor: colors.card, color: colors.foreground, borderColor: colors.border }]}
-                        value={backPct} onChangeText={setBackPct} keyboardType="decimal-pad" placeholder="5" placeholderTextColor={colors.mutedForeground}
-                      />
+                    <View style={[S.field, { flex: 1 }]}>
+                      <Text style={[S.label, { color: cs.mutedForeground }]}>Back-End %</Text>
+                      <TextInput style={[S.input, { backgroundColor: cs.card, color: cs.foreground, borderColor: cs.border }]} value={backPct} onChangeText={setBackPct} keyboardType="decimal-pad" placeholder="5" placeholderTextColor={cs.mutedForeground} />
                     </View>
                   </View>
-                  <View style={styles.row2}>
-                    <View style={[styles.field, { flex: 1 }]}>
-                      <Text style={[styles.label, { color: colors.mutedForeground }]}>Mini Flat ($)</Text>
-                      <TextInput
-                        style={[styles.input, { backgroundColor: colors.card, color: colors.foreground, borderColor: colors.border }]}
-                        value={mini} onChangeText={setMini} keyboardType="decimal-pad" placeholder="150" placeholderTextColor={colors.mutedForeground}
-                      />
+                  <View style={S.row2}>
+                    <View style={[S.field, { flex: 1 }]}>
+                      <Text style={[S.label, { color: cs.mutedForeground }]}>Mini Flat ($)</Text>
+                      <TextInput style={[S.input, { backgroundColor: cs.card, color: cs.foreground, borderColor: cs.border }]} value={mini} onChangeText={setMini} keyboardType="decimal-pad" placeholder="150" placeholderTextColor={cs.mutedForeground} />
                     </View>
-                    <View style={[styles.field, { flex: 1 }]}>
-                      <Text style={[styles.label, { color: colors.mutedForeground }]}>Pack ($)</Text>
-                      <TextInput
-                        style={[styles.input, { backgroundColor: colors.card, color: colors.foreground, borderColor: colors.border }]}
-                        value={pack} onChangeText={setPack} keyboardType="decimal-pad" placeholder="500" placeholderTextColor={colors.mutedForeground}
-                      />
+                    <View style={[S.field, { flex: 1 }]}>
+                      <Text style={[S.label, { color: cs.mutedForeground }]}>Pack ($)</Text>
+                      <TextInput style={[S.input, { backgroundColor: cs.card, color: cs.foreground, borderColor: cs.border }]} value={pack} onChangeText={setPack} keyboardType="decimal-pad" placeholder="500" placeholderTextColor={cs.mutedForeground} />
                     </View>
                   </View>
-                  <View style={[styles.formulaPreview, { backgroundColor: colors.primary + '12', borderColor: colors.primary + '33' }]}>
-                    <Text style={[styles.formulaText, { color: colors.primary }]}>
+                  <View style={[S.formulaPreview, { backgroundColor: cs.primary + '12', borderColor: cs.primary + '33' }]}>
+                    <Text style={[S.formulaText, { color: cs.primary }]}>
                       Preview: $50K sale / $46K invoice → gross ${Math.max(0, 50000 - 46000 - (parseFloat(pack) || 0)).toLocaleString()} → ~${Math.max((Math.max(0, 50000 - 46000 - (parseFloat(pack) || 0)) * ((parseFloat(frontPct) || 25) / 100)), parseFloat(mini) || 150).toFixed(0)}
                     </Text>
                   </View>
@@ -718,82 +752,55 @@ export default function OnboardingWizard({ onComplete }: Props) {
           )}
 
           {step === 2 && (
-            <View style={styles.fields}>
+            <View style={S.fields}>
               {settings.gemini_api_key ? (
-                <View style={[styles.aiBox, { backgroundColor: colors.card, borderColor: colors.primary + '33' }]}>
-                  <View style={styles.aiBoxHeader}>
-                    <MaterialCommunityIcons name="robot-outline" size={14} color={colors.primary} />
-                    <Text style={[styles.aiBoxTitle, { color: colors.primary }]}>AI Auto-Fill</Text>
+                <View style={[S.aiBox, { backgroundColor: cs.card, borderColor: cs.primary + '33' }]}>
+                  <View style={S.aiBoxHeader}>
+                    <MaterialCommunityIcons name="robot-outline" size={14} color={cs.primary} />
+                    <Text style={[S.aiBoxTitle, { color: cs.primary }]}>AI Auto-Fill</Text>
                   </View>
-                  <Text style={[styles.aiBoxHint, { color: colors.mutedForeground }]}>
-                    Describe your fees — AI will fill the fields
-                  </Text>
-                  <View style={[styles.aiInputRow, { backgroundColor: colors.muted, borderColor: colors.border }]}>
-                    <TextInput
-                      style={[styles.aiTextInput, { color: colors.foreground }]}
-                      value={describeInput}
-                      onChangeText={setDescribeInput}
-                      placeholder="e.g. $399 doc fee, $150 title, 8.25% tax"
-                      placeholderTextColor={colors.mutedForeground}
-                      multiline
-                    />
-                    <TouchableOpacity onPress={handleAiParseForFees} disabled={aiLoading} style={[styles.aiSendBtn, { backgroundColor: colors.primary }]}>
+                  <Text style={[S.aiBoxHint, { color: cs.mutedForeground }]}>Describe your fees — AI will fill the fields</Text>
+                  <View style={[S.aiInputRow, { backgroundColor: cs.muted, borderColor: cs.border }]}>
+                    <TextInput style={[S.aiTextInput, { color: cs.foreground }]} value={describeInput} onChangeText={setDescribeInput} placeholder="e.g. $399 doc fee, $150 title, 8.25% tax" placeholderTextColor={cs.mutedForeground} multiline />
+                    <TouchableOpacity onPress={handleAiParseForFees} disabled={aiLoading} style={[S.aiSendBtn, { backgroundColor: cs.primary }]}>
                       {aiLoading ? <ActivityIndicator size="small" color="#fff" /> : <Feather name="zap" size={16} color="#fff" />}
                     </TouchableOpacity>
                   </View>
-                  {aiMessage ? <Text style={[styles.aiMsg, { color: colors.success }]}>{aiMessage}</Text> : null}
+                  {aiMessage ? <Text style={[S.aiMsg, { color: cs.success }]}>{aiMessage}</Text> : null}
                 </View>
               ) : null}
-
-              <View style={styles.row2}>
-                <View style={[styles.field, { flex: 1 }]}>
-                  <Text style={[styles.label, { color: colors.mutedForeground }]}>Doc Fee ($)</Text>
-                  <TextInput style={[styles.input, { backgroundColor: colors.card, color: colors.foreground, borderColor: colors.border }]} value={docFee} onChangeText={setDocFee} keyboardType="decimal-pad" placeholder="399" placeholderTextColor={colors.mutedForeground} />
-                </View>
-                <View style={[styles.field, { flex: 1 }]}>
-                  <Text style={[styles.label, { color: colors.mutedForeground }]}>Title Fee ($)</Text>
-                  <TextInput style={[styles.input, { backgroundColor: colors.card, color: colors.foreground, borderColor: colors.border }]} value={titleFee} onChangeText={setTitleFee} keyboardType="decimal-pad" placeholder="150" placeholderTextColor={colors.mutedForeground} />
-                </View>
+              <View style={S.row2}>
+                <View style={[S.field, { flex: 1 }]}><Text style={[S.label, { color: cs.mutedForeground }]}>Doc Fee ($)</Text><TextInput style={[S.input, { backgroundColor: cs.card, color: cs.foreground, borderColor: cs.border }]} value={docFee} onChangeText={setDocFee} keyboardType="decimal-pad" placeholder="399" placeholderTextColor={cs.mutedForeground} /></View>
+                <View style={[S.field, { flex: 1 }]}><Text style={[S.label, { color: cs.mutedForeground }]}>Title Fee ($)</Text><TextInput style={[S.input, { backgroundColor: cs.card, color: cs.foreground, borderColor: cs.border }]} value={titleFee} onChangeText={setTitleFee} keyboardType="decimal-pad" placeholder="150" placeholderTextColor={cs.mutedForeground} /></View>
               </View>
-              <View style={styles.row2}>
-                <View style={[styles.field, { flex: 1 }]}>
-                  <Text style={[styles.label, { color: colors.mutedForeground }]}>Tax Rate (%)</Text>
-                  <TextInput style={[styles.input, { backgroundColor: colors.card, color: colors.foreground, borderColor: colors.border }]} value={taxRate} onChangeText={setTaxRate} keyboardType="decimal-pad" placeholder="8.25" placeholderTextColor={colors.mutedForeground} />
-                </View>
-                <View style={[styles.field, { flex: 1 }]}>
-                  <Text style={[styles.label, { color: colors.mutedForeground }]}>Store Pack ($)</Text>
-                  <TextInput style={[styles.input, { backgroundColor: colors.card, color: colors.foreground, borderColor: colors.border }]} value={storePack} onChangeText={setStorePack} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={colors.mutedForeground} />
-                </View>
+              <View style={S.row2}>
+                <View style={[S.field, { flex: 1 }]}><Text style={[S.label, { color: cs.mutedForeground }]}>Tax Rate (%)</Text><TextInput style={[S.input, { backgroundColor: cs.card, color: cs.foreground, borderColor: cs.border }]} value={taxRate} onChangeText={setTaxRate} keyboardType="decimal-pad" placeholder="8.25" placeholderTextColor={cs.mutedForeground} /></View>
+                <View style={[S.field, { flex: 1 }]}><Text style={[S.label, { color: cs.mutedForeground }]}>Store Pack ($)</Text><TextInput style={[S.input, { backgroundColor: cs.card, color: cs.foreground, borderColor: cs.border }]} value={storePack} onChangeText={setStorePack} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={cs.mutedForeground} /></View>
               </View>
             </View>
           )}
 
           <TouchableOpacity
-            style={[
-              styles.nextBtn,
-              { backgroundColor: colors.primary },
-              step === 1 && !canProceedStep1 && { opacity: 0.4 },
-            ]}
+            style={[S.nextBtn, { backgroundColor: cs.primary }, step === 1 && !canProceedStep1 && S.nextBtnDisabled]}
             onPress={handleNext}
             activeOpacity={0.85}
             disabled={step === 1 && !canProceedStep1}
           >
-            <Text style={[styles.nextBtnText, { color: colors.primaryForeground }]}>
-              {isLast ? 'Finish Setup' : 'Next'}
-            </Text>
-            <Feather name={isLast ? 'check' : 'arrow-right'} size={18} color={colors.primaryForeground} />
+            <Text style={[S.nextBtnText, { color: cs.primaryForeground }]}>{isLast ? 'Finish Setup' : 'Next'}</Text>
+            <Feather name={isLast ? 'check' : 'arrow-right'} size={18} color={cs.primaryForeground} />
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.skipBtn} onPress={handleSkip}>
-            <Text style={[styles.skipText, { color: colors.mutedForeground }]}>Skip for now</Text>
+          <TouchableOpacity style={S.skipBtn} onPress={handleSkip}>
+            <Text style={[S.skipText, { color: cs.mutedForeground }]}>Skip for now</Text>
           </TouchableOpacity>
+
         </ScrollView>
       </KeyboardAvoidingView>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const S = StyleSheet.create({
   container: { flex: 1 },
   gradient: { ...StyleSheet.absoluteFillObject },
   inner: { flex: 1 },
@@ -862,7 +869,16 @@ const styles = StyleSheet.create({
   approvedBanner: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 12, borderWidth: 1, padding: 14 },
   approvedTitle: { fontSize: 15, fontWeight: '700' },
   approvedSub: { fontSize: 12, marginTop: 2 },
+  editBox: { borderRadius: 12, borderWidth: 1, padding: 14, gap: 10 },
+  editSectionLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.8, marginTop: 6 },
+  arrayRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-end' },
+  deleteBtn: { width: 34, height: 46, alignItems: 'center', justifyContent: 'center', marginBottom: 0 },
+  addRowBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 8, borderWidth: 1, paddingVertical: 8 },
+  addRowBtnText: { fontSize: 13, fontWeight: '600' },
+  saveEditBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12, paddingVertical: 13, marginTop: 4 },
+  saveEditBtnText: { fontSize: 15, fontWeight: '700' },
   nextBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 14, paddingVertical: 16, paddingHorizontal: 32, width: '100%', marginTop: 8 },
+  nextBtnDisabled: { opacity: 0.4 },
   nextBtnText: { fontSize: 16, fontWeight: '700' },
   skipBtn: { paddingVertical: 8 },
   skipText: { fontSize: 14, fontWeight: '500' },
