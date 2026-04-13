@@ -1,0 +1,27 @@
+kind = "mobile"
+previewPath = "/"
+title = "RepVault - Car Sales CRM"
+version = "1.0.0"
+id = "artifacts/repvault"
+router = "expo-domain"
+
+[[integratedSkills]]
+name = "expo"
+version = "1.0.0"
+
+[[services]]
+ensurePreviewReachable = "/status"
+name = "expo"
+paths = [ "/" ]
+localPort = 20755
+
+[services.development]
+run = "pnpm --filter @workspace/repvault run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/repvault", "run", "build" ]
+run = [ "pnpm", "--filter", "@workspace/repvault", "run", "serve" ]
+
+[services.env]
+PORT = "20755"
+BASE_PATH = "/"

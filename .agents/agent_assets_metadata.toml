@@ -1,0 +1,14 @@
+uploads = []
+outputs = []
+
+[[generated]]
+id = "hgQRKHswruxmu21ZiBNs2"
+uri = "file://artifacts/repvault/assets/images/icon.png"
+type = "image"
+title = "repvault_app_icon"
+
+[[generated]]
+id = "U0CBIbqkd6hAawOkdf7vl"
+uri = "file://artifacts/repvault/assets/images/hero_dashboard.png"
+type = "image"
+title = "repvault_dashboard_hero"
