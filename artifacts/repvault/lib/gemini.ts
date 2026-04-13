@@ -384,6 +384,12 @@ export interface CommissionParseMessage {
   text: string;
 }
 
+interface GeminiContentPart {
+  text?: string;
+  inlineData?: { mimeType: string; data: string };
+  functionCall?: { name: string; args: Record<string, unknown> };
+}
+
 export interface CommissionParseResult {
   type: 'question' | 'parsed';
   question?: string;
@@ -467,7 +473,8 @@ export async function parseCommissionPlan(
   }
 
   const data = await response.json();
-  const text = data.candidates?.[0]?.content?.parts?.map((p: any) => p.text).join('') || '';
+  const parts: GeminiContentPart[] = data.candidates?.[0]?.content?.parts ?? [];
+  const text = parts.map((p) => p.text ?? '').join('');
 
   const trimmed = text.trim();
 
@@ -504,8 +511,8 @@ export async function generateImageWithGemini(
   if (!response.ok) throw new Error(`Image generation error: ${response.status}`);
 
   const data = await response.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const imagePart = parts.find((p: any) => p.inlineData?.mimeType?.startsWith('image/'));
-  if (imagePart) return `data:${imagePart.inlineData.mimeType};base64,${imagePart.inlineData.data}`;
+  const imgParts: GeminiContentPart[] = data.candidates?.[0]?.content?.parts ?? [];
+  const imagePart = imgParts.find((p) => p.inlineData?.mimeType?.startsWith('image/'));
+  if (imagePart?.inlineData) return `data:${imagePart.inlineData.mimeType};base64,${imagePart.inlineData.data}`;
   return null;
 }

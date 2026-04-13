@@ -42,12 +42,6 @@ interface PlaceDetails {
 type CommissionMode = 'idle' | 'describe' | 'photo' | 'upload' | 'manual';
 type ParseState = 'idle' | 'loading' | 'question' | 'parsed' | 'editing' | 'approved';
 
-interface SpiffRow { id: string; category: string; amount: string }
-interface VolumeBonusRow { id: string; units: string; bonusPerUnit: string }
-interface TierBonusRow { id: string; units: string; bonus: string }
-
-function makeId() { return Math.random().toString(36).slice(2); }
-
 function formatFieldLabel(key: string): string {
   const map: Record<string, string> = {
     front_end_pct: 'Front-end Gross %',
@@ -84,35 +78,6 @@ function formatFieldValue(key: string, value: unknown): string {
   return String(value);
 }
 
-function parsedFormulaToEditState(formula: Partial<CommissionFormula>): {
-  editFrontPct: string; editBackPct: string; editMini: string; editPack: string;
-  editUnitBonus: string; editHouseSplit: string;
-  editSpiffs: SpiffRow[]; editVolumeBonuses: VolumeBonusRow[];
-  editRetroPay: { units: string; amount: string };
-  editTierBonuses: TierBonusRow[];
-} {
-  return {
-    editFrontPct: formula.front_end_pct !== undefined ? String(formula.front_end_pct) : '',
-    editBackPct: formula.back_end_pct !== undefined ? String(formula.back_end_pct) : '',
-    editMini: formula.mini_flat !== undefined ? String(formula.mini_flat) : '',
-    editPack: formula.pack_amount !== undefined ? String(formula.pack_amount) : '',
-    editUnitBonus: formula.unit_bonus !== undefined ? String(formula.unit_bonus) : '',
-    editHouseSplit: formula.house_deal_split !== undefined ? String(formula.house_deal_split) : '',
-    editSpiffs: formula.spiffs
-      ? Object.entries(formula.spiffs).map(([category, amount]) => ({ id: makeId(), category, amount: String(amount) }))
-      : [],
-    editVolumeBonuses: formula.volume_bonuses
-      ? formula.volume_bonuses.map((v) => ({ id: makeId(), units: String(v.units), bonusPerUnit: String(v.bonus_per_unit) }))
-      : [],
-    editRetroPay: formula.retro_pay
-      ? { units: String(formula.retro_pay.threshold_units), amount: String(formula.retro_pay.amount) }
-      : { units: '', amount: '' },
-    editTierBonuses: formula.tier_bonuses
-      ? formula.tier_bonuses.map((t) => ({ id: makeId(), units: String(t.units), bonus: String(t.bonus) }))
-      : [],
-  };
-}
-
 export default function OnboardingWizard({ onComplete }: Props) {
   const colors = useColors();
   const { settings, updateSettings, updateCommissionFormula, updateDealerFees, completeOnboarding } = useApp();
@@ -137,6 +102,8 @@ export default function OnboardingWizard({ onComplete }: Props) {
   const [currentQuestion, setCurrentQuestion] = useState('');
   const [questionReply, setQuestionReply] = useState('');
   const [parsedFormula, setParsedFormula] = useState<Partial<CommissionFormula> | null>(null);
+  const [capturedImageBase64, setCapturedImageBase64] = useState('');
+  const [capturedImageMimeType, setCapturedImageMimeType] = useState('');
 
   const [editFrontPct, setEditFrontPct] = useState('');
   const [editBackPct, setEditBackPct] = useState('');
@@ -144,10 +111,7 @@ export default function OnboardingWizard({ onComplete }: Props) {
   const [editPack, setEditPack] = useState('');
   const [editUnitBonus, setEditUnitBonus] = useState('');
   const [editHouseSplit, setEditHouseSplit] = useState('');
-  const [editSpiffs, setEditSpiffs] = useState<SpiffRow[]>([]);
-  const [editVolumeBonuses, setEditVolumeBonuses] = useState<VolumeBonusRow[]>([]);
-  const [editRetroPay, setEditRetroPay] = useState({ units: '', amount: '' });
-  const [editTierBonuses, setEditTierBonuses] = useState<TierBonusRow[]>([]);
+  const [editAdvancedJson, setEditAdvancedJson] = useState('');
 
   const [frontPct, setFrontPct] = useState(String(settings.commission_formula.front_end_pct));
   const [backPct, setBackPct] = useState(String(settings.commission_formula.back_end_pct));
@@ -237,7 +201,12 @@ export default function OnboardingWizard({ onComplete }: Props) {
     if (!questionReply.trim()) return;
     const reply = questionReply.trim();
     setQuestionReply('');
-    await runParse(reply, parseHistory);
+    await runParse(
+      reply,
+      parseHistory,
+      capturedImageBase64 || undefined,
+      capturedImageMimeType || undefined,
+    );
   }
 
   async function handleTakePhoto() {
@@ -251,6 +220,8 @@ export default function OnboardingWizard({ onComplete }: Props) {
     const asset = result.assets[0];
     const base64 = asset.base64 || '';
     const mimeType = asset.mimeType || 'image/jpeg';
+    setCapturedImageBase64(base64);
+    setCapturedImageMimeType(mimeType);
     setCommissionMode('photo');
     await runParse('Please analyze this pay plan photo and extract my commission structure.', [], base64, mimeType);
   }
@@ -272,6 +243,8 @@ export default function OnboardingWizard({ onComplete }: Props) {
         Alert.alert('Could not read file', 'Please try a different file or use the photo option.');
         return;
       }
+      setCapturedImageBase64(base64);
+      setCapturedImageMimeType(mimeType);
       setCommissionMode('upload');
       await runParse('Please analyze this pay plan document and extract my commission structure.', [], base64, mimeType);
     } catch (e: unknown) {
@@ -302,47 +275,43 @@ export default function OnboardingWizard({ onComplete }: Props) {
 
   function handleOpenEdit() {
     const formula = parsedFormula ?? {};
-    const state = parsedFormulaToEditState(formula);
-    setEditFrontPct(state.editFrontPct);
-    setEditBackPct(state.editBackPct);
-    setEditMini(state.editMini);
-    setEditPack(state.editPack);
-    setEditUnitBonus(state.editUnitBonus);
-    setEditHouseSplit(state.editHouseSplit);
-    setEditSpiffs(state.editSpiffs);
-    setEditVolumeBonuses(state.editVolumeBonuses);
-    setEditRetroPay(state.editRetroPay);
-    setEditTierBonuses(state.editTierBonuses);
+    setEditFrontPct(formula.front_end_pct !== undefined ? String(formula.front_end_pct) : '');
+    setEditBackPct(formula.back_end_pct !== undefined ? String(formula.back_end_pct) : '');
+    setEditMini(formula.mini_flat !== undefined ? String(formula.mini_flat) : '');
+    setEditPack(formula.pack_amount !== undefined ? String(formula.pack_amount) : '');
+    setEditUnitBonus(formula.unit_bonus !== undefined ? String(formula.unit_bonus) : '');
+    setEditHouseSplit(formula.house_deal_split !== undefined ? String(formula.house_deal_split) : '');
+    const advanced: Record<string, unknown> = {};
+    if (formula.volume_bonuses) advanced.volume_bonuses = formula.volume_bonuses;
+    if (formula.spiffs) advanced.spiffs = formula.spiffs;
+    if (formula.retro_pay) advanced.retro_pay = formula.retro_pay;
+    if (formula.tier_bonuses) advanced.tier_bonuses = formula.tier_bonuses;
+    setEditAdvancedJson(Object.keys(advanced).length > 0 ? JSON.stringify(advanced, null, 2) : '');
     setParseState('editing');
   }
 
   function handleSaveEdited() {
-    const spiffsObj: Record<string, number> = {};
-    for (const row of editSpiffs) {
-      if (row.category.trim()) spiffsObj[row.category.trim()] = parseFloat(row.amount) || 0;
+    let advanced: Partial<CommissionFormula> = {};
+    if (editAdvancedJson.trim()) {
+      try {
+        advanced = JSON.parse(editAdvancedJson.trim());
+      } catch {
+        Alert.alert('Invalid JSON', 'Please fix the advanced fields JSON before saving.');
+        return;
+      }
     }
-    const volumeBonuses: VolumeBonus[] = editVolumeBonuses
-      .filter((r) => r.units.trim())
-      .map((r) => ({ units: parseFloat(r.units) || 0, bonus_per_unit: parseFloat(r.bonusPerUnit) || 0 }));
-    const tierBonuses: TierBonus[] = editTierBonuses
-      .filter((r) => r.units.trim())
-      .map((r) => ({ units: parseFloat(r.units) || 0, bonus: parseFloat(r.bonus) || 0 }));
-    const retroPayObj: RetroPay | undefined =
-      editRetroPay.units.trim() && editRetroPay.amount.trim()
-        ? { threshold_units: parseFloat(editRetroPay.units) || 0, amount: parseFloat(editRetroPay.amount) || 0 }
-        : undefined;
-
     const formula: CommissionFormula = {
+      ...settings.commission_formula,
       front_end_pct: parseFloat(editFrontPct) || settings.commission_formula.front_end_pct,
       back_end_pct: parseFloat(editBackPct) || settings.commission_formula.back_end_pct,
       mini_flat: parseFloat(editMini) || settings.commission_formula.mini_flat,
       pack_amount: parseFloat(editPack) || 0,
-      tier_bonuses: tierBonuses.length > 0 ? tierBonuses : settings.commission_formula.tier_bonuses,
-      ...(volumeBonuses.length > 0 ? { volume_bonuses: volumeBonuses } : {}),
-      ...(Object.keys(spiffsObj).length > 0 ? { spiffs: spiffsObj } : {}),
-      ...(retroPayObj ? { retro_pay: retroPayObj } : {}),
       ...(editUnitBonus.trim() ? { unit_bonus: parseFloat(editUnitBonus) || 0 } : {}),
       ...(editHouseSplit.trim() ? { house_deal_split: parseFloat(editHouseSplit) || 0 } : {}),
+      ...(advanced.volume_bonuses ? { volume_bonuses: advanced.volume_bonuses } : {}),
+      ...(advanced.spiffs ? { spiffs: advanced.spiffs } : {}),
+      ...(advanced.retro_pay ? { retro_pay: advanced.retro_pay } : {}),
+      ...(advanced.tier_bonuses ? { tier_bonuses: advanced.tier_bonuses } : {}),
     };
     updateCommissionFormula(formula);
     setParseState('approved');
@@ -412,7 +381,7 @@ export default function OnboardingWizard({ onComplete }: Props) {
   function handleSkip() { completeOnboarding(); onComplete(); }
 
   const isLast = step === 2;
-  const canProceedStep1 = commissionMode === 'idle' || commissionMode === 'manual' || parseState === 'approved';
+  const canProceedStep1 = parseState === 'approved' || commissionMode === 'manual';
 
   const cs = colors;
 
@@ -628,8 +597,6 @@ export default function OnboardingWizard({ onComplete }: Props) {
                       <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={editPack} onChangeText={setEditPack} keyboardType="decimal-pad" placeholder="500" placeholderTextColor={cs.mutedForeground} />
                     </View>
                   </View>
-
-                  <Text style={[S.editSectionLabel, { color: cs.mutedForeground }]}>Per-Unit &amp; House Deals</Text>
                   <View style={S.row2}>
                     <View style={[S.field, { flex: 1 }]}>
                       <Text style={[S.label, { color: cs.mutedForeground }]}>Unit Bonus ($)</Text>
@@ -641,59 +608,20 @@ export default function OnboardingWizard({ onComplete }: Props) {
                     </View>
                   </View>
 
-                  <Text style={[S.editSectionLabel, { color: cs.mutedForeground }]}>Volume / Tier Bonuses</Text>
-                  {editVolumeBonuses.map((row, i) => (
-                    <View key={row.id} style={S.arrayRow}>
-                      <View style={[S.field, { flex: 1 }]}>
-                        {i === 0 && <Text style={[S.label, { color: cs.mutedForeground }]}>Units threshold</Text>}
-                        <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={row.units} onChangeText={(v) => setEditVolumeBonuses((p) => p.map((r) => r.id === row.id ? { ...r, units: v } : r))} keyboardType="decimal-pad" placeholder="10" placeholderTextColor={cs.mutedForeground} />
-                      </View>
-                      <View style={[S.field, { flex: 1 }]}>
-                        {i === 0 && <Text style={[S.label, { color: cs.mutedForeground }]}>$ per unit extra</Text>}
-                        <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={row.bonusPerUnit} onChangeText={(v) => setEditVolumeBonuses((p) => p.map((r) => r.id === row.id ? { ...r, bonusPerUnit: v } : r))} keyboardType="decimal-pad" placeholder="50" placeholderTextColor={cs.mutedForeground} />
-                      </View>
-                      <TouchableOpacity onPress={() => setEditVolumeBonuses((p) => p.filter((r) => r.id !== row.id))} style={S.deleteBtn}>
-                        <Feather name="x" size={14} color={cs.destructive} />
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-                  <TouchableOpacity style={[S.addRowBtn, { borderColor: cs.border }]} onPress={() => setEditVolumeBonuses((p) => [...p, { id: makeId(), units: '', bonusPerUnit: '' }])}>
-                    <Feather name="plus" size={14} color={cs.primary} />
-                    <Text style={[S.addRowBtnText, { color: cs.primary }]}>Add volume bonus tier</Text>
-                  </TouchableOpacity>
-
-                  <Text style={[S.editSectionLabel, { color: cs.mutedForeground }]}>Retro Pay</Text>
-                  <View style={S.row2}>
-                    <View style={[S.field, { flex: 1 }]}>
-                      <Text style={[S.label, { color: cs.mutedForeground }]}>At units</Text>
-                      <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={editRetroPay.units} onChangeText={(v) => setEditRetroPay((p) => ({ ...p, units: v }))} keyboardType="decimal-pad" placeholder="15" placeholderTextColor={cs.mutedForeground} />
-                    </View>
-                    <View style={[S.field, { flex: 1 }]}>
-                      <Text style={[S.label, { color: cs.mutedForeground }]}>Retro amount ($)</Text>
-                      <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={editRetroPay.amount} onChangeText={(v) => setEditRetroPay((p) => ({ ...p, amount: v }))} keyboardType="decimal-pad" placeholder="500" placeholderTextColor={cs.mutedForeground} />
-                    </View>
-                  </View>
-
-                  <Text style={[S.editSectionLabel, { color: cs.mutedForeground }]}>Spiff Bonuses</Text>
-                  {editSpiffs.map((row, i) => (
-                    <View key={row.id} style={S.arrayRow}>
-                      <View style={[S.field, { flex: 2 }]}>
-                        {i === 0 && <Text style={[S.label, { color: cs.mutedForeground }]}>Vehicle type</Text>}
-                        <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={row.category} onChangeText={(v) => setEditSpiffs((p) => p.map((r) => r.id === row.id ? { ...r, category: v } : r))} placeholder="e.g. pickup trucks" placeholderTextColor={cs.mutedForeground} />
-                      </View>
-                      <View style={[S.field, { flex: 1 }]}>
-                        {i === 0 && <Text style={[S.label, { color: cs.mutedForeground }]}>$ each</Text>}
-                        <TextInput style={[S.input, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]} value={row.amount} onChangeText={(v) => setEditSpiffs((p) => p.map((r) => r.id === row.id ? { ...r, amount: v } : r))} keyboardType="decimal-pad" placeholder="200" placeholderTextColor={cs.mutedForeground} />
-                      </View>
-                      <TouchableOpacity onPress={() => setEditSpiffs((p) => p.filter((r) => r.id !== row.id))} style={S.deleteBtn}>
-                        <Feather name="x" size={14} color={cs.destructive} />
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-                  <TouchableOpacity style={[S.addRowBtn, { borderColor: cs.border }]} onPress={() => setEditSpiffs((p) => [...p, { id: makeId(), category: '', amount: '' }])}>
-                    <Feather name="plus" size={14} color={cs.primary} />
-                    <Text style={[S.addRowBtnText, { color: cs.primary }]}>Add spiff</Text>
-                  </TouchableOpacity>
+                  <Text style={[S.editSectionLabel, { color: cs.mutedForeground }]}>Advanced (volume bonuses, spiffs, retro pay)</Text>
+                  <Text style={[S.aiBoxHint, { color: cs.mutedForeground }]}>Edit the JSON below — AI pre-filled it from your plan. Leave blank if none apply.</Text>
+                  <TextInput
+                    style={[S.jsonEditor, { backgroundColor: cs.muted, color: cs.foreground, borderColor: cs.border }]}
+                    value={editAdvancedJson}
+                    onChangeText={setEditAdvancedJson}
+                    placeholder={'{\n  "volume_bonuses": [{"units": 10, "bonus_per_unit": 50}],\n  "spiffs": {"trucks": 200},\n  "retro_pay": {"threshold_units": 15, "amount": 500}\n}'}
+                    placeholderTextColor={cs.mutedForeground}
+                    multiline
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    spellCheck={false}
+                    textAlignVertical="top"
+                  />
 
                   <TouchableOpacity style={[S.saveEditBtn, { backgroundColor: cs.primary }]} onPress={handleSaveEdited}>
                     <Feather name="save" size={16} color={cs.primaryForeground} />
@@ -871,10 +799,7 @@ const S = StyleSheet.create({
   approvedSub: { fontSize: 12, marginTop: 2 },
   editBox: { borderRadius: 12, borderWidth: 1, padding: 14, gap: 10 },
   editSectionLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.8, marginTop: 6 },
-  arrayRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-end' },
-  deleteBtn: { width: 34, height: 46, alignItems: 'center', justifyContent: 'center', marginBottom: 0 },
-  addRowBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 8, borderWidth: 1, paddingVertical: 8 },
-  addRowBtnText: { fontSize: 13, fontWeight: '600' },
+  jsonEditor: { borderRadius: 10, borderWidth: 1, padding: 12, fontSize: 12, minHeight: 130, lineHeight: 18, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
   saveEditBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12, paddingVertical: 13, marginTop: 4 },
   saveEditBtnText: { fontSize: 15, fontWeight: '700' },
   nextBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 14, paddingVertical: 16, paddingHorizontal: 32, width: '100%', marginTop: 8 },
