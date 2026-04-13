@@ -31,19 +31,38 @@ export default function DashboardScreen() {
       (l) => new Date(l.last_touch).getTime() < twoDaysAgo && !['closed_won', 'closed_lost'].includes(l.stage)
     );
     const hotLeads = leads.filter((l) => ['negotiating', 'test_drive'].includes(l.stage));
+    const pipelineLeads = leads.filter((l) => !['closed_won', 'closed_lost'].includes(l.stage));
+    const soldLeads = leads.filter((l) => l.stage === 'closed_won');
+    const closingSoon = leads.filter((l) => ['test_drive', 'negotiating'].includes(l.stage)).length;
     const activePipeline = leads.filter((l) => !['closed_won', 'closed_lost'].includes(l.stage));
     const pipelineValue = activePipeline.reduce((sum, l) => sum + (l.budget || 0), 0);
-    const closedWon = leads.filter((l) => l.stage === 'closed_won');
-    return { needsFollowup, hotLeads, pipelineValue, closedWon, activePipeline };
+    const avgDealSize = soldLeads.length > 0
+      ? soldLeads.reduce((sum, l) => sum + (l.budget || 0), 0) / soldLeads.length
+      : 0;
+    const followUpRate = leads.length > 0 ? Math.round((needsFollowup.length / leads.length) * 100) : 0;
+    return { needsFollowup, hotLeads, pipelineValue, soldLeads, activePipeline, closingSoon, avgDealSize, followUpRate, pipelineLeads };
   }, [leads]);
 
-  const estimatedMonthlyEarnings = useMemo(() => {
+  const estimatedPipelineCommission = useMemo(() => {
     return metrics.hotLeads.reduce((sum, lead) => {
       const avgInvoice = lead.budget * 0.92;
       const est = estimateCommission(lead.budget, avgInvoice, 0);
       return sum + est.commission;
     }, 0);
   }, [metrics.hotLeads, estimateCommission]);
+
+  const estimatedClosedCommission = useMemo(() => {
+    return metrics.soldLeads.reduce((sum, lead) => {
+      const avgInvoice = lead.budget * 0.92;
+      const est = estimateCommission(lead.budget, avgInvoice, 0);
+      return sum + est.commission;
+    }, 0);
+  }, [metrics.soldLeads, estimateCommission]);
+
+  const followUpCompletion = useMemo(() => {
+    if (metrics.pipelineLeads.length === 0) return 100;
+    return Math.max(0, 100 - metrics.followUpRate);
+  }, [metrics.pipelineLeads.length, metrics.followUpRate]);
 
   const sortedLeads = useMemo(() => {
     return [...leads]
@@ -148,10 +167,10 @@ export default function DashboardScreen() {
                 icon={<Feather name="bell" size={16} color={colors.destructive} />}
                 accentColor={metrics.needsFollowup.length > 0 ? colors.destructive : colors.mutedForeground}
               />
-              {estimatedMonthlyEarnings > 0 ? (
+              {estimatedPipelineCommission > 0 ? (
                 <MetricCard
                   label="Est. Earnings"
-                  value={formatCurrency(estimatedMonthlyEarnings)}
+                  value={formatCurrency(estimatedPipelineCommission)}
                   icon={<MaterialCommunityIcons name="cash-multiple" size={16} color={colors.primary} />}
                   accentColor={colors.primary}
                 />
@@ -165,17 +184,48 @@ export default function DashboardScreen() {
               )}
             </View>
 
-            {settings.commission_formula && estimatedMonthlyEarnings > 0 && (
+            <View style={styles.metricsRow}>
+              <MetricCard
+                label="Closing Soon"
+                value={metrics.closingSoon}
+                icon={<Feather name="clock" size={16} color={colors.warning} />}
+                accentColor={colors.warning}
+              />
+              <MetricCard
+                label="Sold Deals"
+                value={metrics.soldLeads.length}
+                icon={<Feather name="check-circle" size={16} color={colors.success} />}
+                accentColor={colors.success}
+              />
+            </View>
+
+            <View style={styles.metricsRow}>
+              <MetricCard
+                label="Follow-Up Rate"
+                value={`${metrics.followUpRate}%`}
+                subtitle={`${followUpCompletion}% caught up`}
+                icon={<Feather name="repeat" size={16} color={colors.primary} />}
+                accentColor={colors.primary}
+              />
+              <MetricCard
+                label="Avg Deal Size"
+                value={metrics.avgDealSize > 0 ? formatCurrency(metrics.avgDealSize) : '$0'}
+                icon={<Feather name="dollar-sign" size={16} color={colors.mutedForeground} />}
+                accentColor={colors.mutedForeground}
+              />
+            </View>
+
+            {settings.commission_formula && (estimatedPipelineCommission > 0 || estimatedClosedCommission > 0) && (
               <View style={[styles.earningsCard, { backgroundColor: colors.card, borderColor: colors.primary + '33' }]}>
                 <View style={styles.earningsHeader}>
                   <MaterialCommunityIcons name="cash-multiple" size={16} color={colors.primary} />
                   <Text style={[styles.earningsLabel, { color: colors.primary }]}>Commission Outlook</Text>
                 </View>
                 <Text style={[styles.earningsAmount, { color: colors.foreground }]}>
-                  ~{formatCurrency(estimatedMonthlyEarnings)}
+                  ~{formatCurrency(estimatedPipelineCommission + estimatedClosedCommission)}
                 </Text>
                 <Text style={[styles.earningsSub, { color: colors.mutedForeground }]}>
-                  Estimated from {metrics.hotLeads.length} hot lead{metrics.hotLeads.length > 1 ? 's' : ''} using your {settings.commission_formula.front_end_pct}% front formula
+                  Estimated from {metrics.hotLeads.length + metrics.soldLeads.length} tracked deal{metrics.hotLeads.length + metrics.soldLeads.length !== 1 ? 's' : ''} using your {settings.commission_formula.front_end_pct}% front formula
                 </Text>
               </View>
             )}
