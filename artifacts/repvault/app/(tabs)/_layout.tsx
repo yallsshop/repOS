@@ -86,8 +86,8 @@ function ClassicTabLayout() {
       <Tabs.Screen
         name="profile"
         options={{
-          title: 'Profile',
-          tabBarIcon: ({ color }) => <Feather name="settings" size={22} color={color} />,
+          title: 'Settings',
+          tabBarIcon: ({ color }) => <MaterialCommunityIcons name="tune-variant" size={22} color={color} />,
         }}
       />
     </Tabs>

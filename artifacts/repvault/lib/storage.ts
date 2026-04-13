@@ -1,5 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Lead, Activity, Deal, UserSettings, LeadStage, LeadSource, ActivityType, GeminiModel, ImageModel } from './supabase';
+import {
+  Lead, Activity, Deal, UserSettings, LeadStage, LeadSource, ActivityType,
+  GeminiModel, ImageModel, DEFAULT_COMMISSION_FORMULA, DEFAULT_DEALER_FEES, DEFAULT_FOLLOW_UP_SEQUENCES,
+} from './supabase';
+
+export { Lead, Activity, Deal };
 
 const KEYS = {
   LEADS: 'repvault_leads',
@@ -17,6 +22,23 @@ function now(): string {
   return new Date().toISOString();
 }
 
+const DEFAULT_SETTINGS: UserSettings = {
+  id: 'local',
+  user_id: 'local',
+  gemini_api_key: '',
+  preferred_gemini_model: 'gemini-2.0-flash',
+  preferred_image_model: 'gemini-2.0-flash-preview-image-generation',
+  ai_features_enabled: false,
+  paywall_unlocked: false,
+  rep_name: '',
+  dealership_name: '',
+  rep_photo_uri: '',
+  commission_formula: DEFAULT_COMMISSION_FORMULA,
+  dealer_fees: DEFAULT_DEALER_FEES,
+  follow_up_sequences: DEFAULT_FOLLOW_UP_SEQUENCES,
+  first_launch: true,
+};
+
 export const localDB = {
   leads: {
     async getAll(): Promise<Lead[]> {
@@ -29,13 +51,7 @@ export const localDB = {
     },
     async create(lead: Omit<Lead, 'id' | 'created_at' | 'last_touch' | 'user_id'>): Promise<Lead> {
       const leads = await localDB.leads.getAll();
-      const newLead: Lead = {
-        ...lead,
-        id: generateId(),
-        user_id: 'local',
-        created_at: now(),
-        last_touch: now(),
-      };
+      const newLead: Lead = { ...lead, id: generateId(), user_id: 'local', created_at: now(), last_touch: now() };
       leads.push(newLead);
       await AsyncStorage.setItem(KEYS.LEADS, JSON.stringify(leads));
       return newLead;
@@ -50,8 +66,7 @@ export const localDB = {
     },
     async delete(id: string): Promise<void> {
       const leads = await localDB.leads.getAll();
-      const filtered = leads.filter((l) => l.id !== id);
-      await AsyncStorage.setItem(KEYS.LEADS, JSON.stringify(filtered));
+      await AsyncStorage.setItem(KEYS.LEADS, JSON.stringify(leads.filter((l) => l.id !== id)));
     },
   },
   activities: {
@@ -61,16 +76,13 @@ export const localDB = {
     },
     async getByLeadId(leadId: string): Promise<Activity[]> {
       const activities = await localDB.activities.getAll();
-      return activities.filter((a) => a.lead_id === leadId).sort(
-        (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-      );
+      return activities
+        .filter((a) => a.lead_id === leadId)
+        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
     },
     async create(activity: Omit<Activity, 'id'>): Promise<Activity> {
       const activities = await localDB.activities.getAll();
-      const newActivity: Activity = {
-        ...activity,
-        id: generateId(),
-      };
+      const newActivity: Activity = { ...activity, id: generateId() };
       activities.push(newActivity);
       await AsyncStorage.setItem(KEYS.ACTIVITIES, JSON.stringify(activities));
       await localDB.leads.update(activity.lead_id, { last_touch: activity.timestamp });
@@ -105,16 +117,19 @@ export const localDB = {
   settings: {
     async get(): Promise<UserSettings> {
       const data = await AsyncStorage.getItem(KEYS.SETTINGS);
-      if (data) return JSON.parse(data);
-      return {
-        id: 'local',
-        user_id: 'local',
-        gemini_api_key: '',
-        preferred_gemini_model: 'gemini-2.0-flash',
-        preferred_image_model: 'gemini-2.0-flash-preview-image-generation',
-        ai_features_enabled: false,
-        paywall_unlocked: false,
-      };
+      if (data) {
+        const stored = JSON.parse(data);
+        return {
+          ...DEFAULT_SETTINGS,
+          ...stored,
+          commission_formula: { ...DEFAULT_COMMISSION_FORMULA, ...(stored.commission_formula || {}) },
+          dealer_fees: { ...DEFAULT_DEALER_FEES, ...(stored.dealer_fees || {}) },
+          follow_up_sequences: stored.follow_up_sequences?.length > 0
+            ? stored.follow_up_sequences
+            : DEFAULT_FOLLOW_UP_SEQUENCES,
+        };
+      }
+      return { ...DEFAULT_SETTINGS };
     },
     async update(updates: Partial<UserSettings>): Promise<UserSettings> {
       const settings = await localDB.settings.get();

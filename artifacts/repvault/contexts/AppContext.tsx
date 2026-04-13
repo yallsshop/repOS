@@ -1,8 +1,13 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useColorScheme } from 'react-native';
 import { localDB, MOCK_LEADS } from '../lib/storage';
-import { Lead, Activity, Deal, UserSettings } from '../lib/supabase';
+import { Lead, Activity, Deal, UserSettings, CommissionFormula, DealerFees, FollowUpSequence } from '../lib/supabase';
+
+interface CommissionEstimate {
+  frontGross: number;
+  commission: number;
+  isUsingFormula: boolean;
+}
 
 interface AppContextType {
   leads: Lead[];
@@ -19,8 +24,14 @@ interface AppContextType {
   deleteLead: (id: string) => Promise<void>;
   createActivity: (activity: Omit<Activity, 'id'>) => Promise<Activity>;
   updateSettings: (updates: Partial<UserSettings>) => Promise<void>;
+  updateCommissionFormula: (formula: Partial<CommissionFormula>) => Promise<void>;
+  updateDealerFees: (fees: Partial<DealerFees>) => Promise<void>;
+  updateFollowUpSequence: (sequence: FollowUpSequence) => Promise<void>;
+  estimateCommission: (salePrice: number, invoice: number, backEndGross?: number) => CommissionEstimate;
+  calcOTDPrice: (vehiclePrice: number, tradeIn: number, downPayment: number) => { otdPrice: number; fees: Record<string, number>; taxAmount: number };
   loadDemoData: () => Promise<void>;
   clearDemoData: () => Promise<void>;
+  completeOnboarding: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextType | null>(null);
@@ -37,6 +48,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     preferred_image_model: 'gemini-2.0-flash-preview-image-generation',
     ai_features_enabled: false,
     paywall_unlocked: false,
+    rep_name: '',
+    dealership_name: '',
+    rep_photo_uri: '',
+    commission_formula: {
+      front_end_pct: 25,
+      back_end_pct: 5,
+      mini_flat: 150,
+      pack_amount: 500,
+      tier_bonuses: [{ units: 10, bonus: 100 }, { units: 15, bonus: 200 }],
+    },
+    dealer_fees: { doc_fee: 399, title_fee: 150, tax_rate: 8.25, store_pack: 0 },
+    follow_up_sequences: [],
+    first_launch: true,
   });
   const [isLoading, setIsLoading] = useState(true);
   const [isDemoMode, setIsDemoMode] = useState(false);
@@ -83,7 +107,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   async function updateLead(id: string, updates: Partial<Lead>) {
     await localDB.leads.update(id, updates);
-    setLeads((prev) => prev.map((l) => l.id === id ? { ...l, ...updates } : l));
+    setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, ...updates } : l)));
   }
 
   async function deleteLead(id: string) {
@@ -94,15 +118,59 @@ export function AppProvider({ children }: { children: ReactNode }) {
   async function createActivity(activity: Omit<Activity, 'id'>): Promise<Activity> {
     const newActivity = await localDB.activities.create(activity);
     setActivities((prev) => [...prev, newActivity]);
-    setLeads((prev) => prev.map((l) =>
-      l.id === activity.lead_id ? { ...l, last_touch: activity.timestamp } : l
-    ));
+    setLeads((prev) =>
+      prev.map((l) => (l.id === activity.lead_id ? { ...l, last_touch: activity.timestamp } : l))
+    );
     return newActivity;
   }
 
   async function updateSettings(updates: Partial<UserSettings>) {
     const updated = await localDB.settings.update(updates);
     setSettings(updated);
+  }
+
+  async function updateCommissionFormula(formula: Partial<CommissionFormula>) {
+    const merged = { ...settings.commission_formula, ...formula };
+    await updateSettings({ commission_formula: merged });
+  }
+
+  async function updateDealerFees(fees: Partial<DealerFees>) {
+    const merged = { ...settings.dealer_fees, ...fees };
+    await updateSettings({ dealer_fees: merged });
+  }
+
+  async function updateFollowUpSequence(sequence: FollowUpSequence) {
+    const updated = settings.follow_up_sequences.map((s) =>
+      s.lead_type === sequence.lead_type ? sequence : s
+    );
+    if (!updated.find((s) => s.lead_type === sequence.lead_type)) {
+      updated.push(sequence);
+    }
+    await updateSettings({ follow_up_sequences: updated });
+  }
+
+  function estimateCommission(salePrice: number, invoice: number, backEndGross: number = 0): CommissionEstimate {
+    const { front_end_pct, back_end_pct, mini_flat, pack_amount } = settings.commission_formula;
+    const frontGross = Math.max(0, salePrice - invoice - pack_amount);
+    const frontComm = frontGross * (front_end_pct / 100);
+    const backComm = backEndGross * (back_end_pct / 100);
+    const total = Math.max(frontComm + backComm, mini_flat);
+    return { frontGross, commission: total, isUsingFormula: true };
+  }
+
+  function calcOTDPrice(vehiclePrice: number, tradeIn: number, downPayment: number) {
+    const { doc_fee, title_fee, tax_rate, store_pack } = settings.dealer_fees;
+    const basePrice = vehiclePrice - tradeIn;
+    const taxAmount = (basePrice * tax_rate) / 100;
+    const fees = {
+      'Doc Fee': doc_fee,
+      'Title & Registration': title_fee,
+      'Sales Tax': taxAmount,
+      ...(store_pack > 0 ? { 'Store Pack': store_pack } : {}),
+    };
+    const totalFees = doc_fee + title_fee + taxAmount + store_pack;
+    const otdPrice = basePrice + totalFees - downPayment;
+    return { otdPrice, fees, taxAmount };
   }
 
   async function loadDemoData() {
@@ -118,24 +186,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }
 
   async function clearDemoData() {
-    await AsyncStorage.multiRemove([
-      'repvault_leads',
-      'repvault_activities',
-      'repvault_deals',
-    ]);
+    await AsyncStorage.multiRemove(['repvault_leads', 'repvault_activities', 'repvault_deals']);
     setLeads([]);
     setActivities([]);
     setDeals([]);
     setIsDemoMode(false);
   }
 
+  async function completeOnboarding() {
+    await updateSettings({ first_launch: false });
+  }
+
   return (
-    <AppContext.Provider value={{
-      leads, activities, deals, settings, isLoading, isDemoMode,
-      refreshLeads, refreshActivities,
-      createLead, updateLead, deleteLead, createActivity,
-      updateSettings, loadDemoData, clearDemoData,
-    }}>
+    <AppContext.Provider
+      value={{
+        leads, activities, deals, settings, isLoading, isDemoMode,
+        refreshLeads, refreshActivities,
+        createLead, updateLead, deleteLead, createActivity,
+        updateSettings, updateCommissionFormula, updateDealerFees, updateFollowUpSequence,
+        estimateCommission, calcOTDPrice,
+        loadDemoData, clearDemoData, completeOnboarding,
+      }}
+    >
       {children}
     </AppContext.Provider>
   );

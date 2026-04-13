@@ -1,5 +1,7 @@
-import { localDB, Lead, Activity, Deal } from './storage';
+import { localDB } from './storage';
 import { GeminiModel, ImageModel } from './supabase';
+
+export { Lead, Activity, Deal } from './storage';
 
 export interface GeminiMessage {
   role: 'user' | 'model';
@@ -25,19 +27,14 @@ const CRM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'get_all_leads',
     description: 'Retrieve all leads from the CRM database',
-    parameters: {
-      type: 'object',
-      properties: {},
-    },
+    parameters: { type: 'object', properties: {} },
   },
   {
     name: 'get_lead_by_name',
     description: 'Find a specific lead by their name',
     parameters: {
       type: 'object',
-      properties: {
-        name: { type: 'string', description: 'The name of the lead to search for' },
-      },
+      properties: { name: { type: 'string', description: 'The name of the lead to search for' } },
       required: ['name'],
     },
   },
@@ -50,20 +47,12 @@ const CRM_TOOLS: FunctionDeclaration[] = [
         name: { type: 'string', description: 'Full name of the lead' },
         phone: { type: 'string', description: 'Phone number' },
         email: { type: 'string', description: 'Email address' },
-        source: {
-          type: 'string',
-          description: 'How they found us',
-          enum: ['walk_in', 'referral', 'website', 'social', 'phone', 'email', 'other'],
-        },
-        stage: {
-          type: 'string',
-          description: 'Current stage in the pipeline',
-          enum: ['new', 'contacted', 'qualified', 'test_drive', 'negotiating', 'closed_won', 'closed_lost'],
-        },
-        vehicle_details: { type: 'string', description: 'Vehicle the lead is interested in' },
-        budget: { type: 'string', description: 'Budget amount in dollars' },
+        source: { type: 'string', description: 'How they found us', enum: ['walk_in', 'referral', 'website', 'social', 'phone', 'email', 'other'] },
+        stage: { type: 'string', description: 'Current stage', enum: ['new', 'contacted', 'qualified', 'test_drive', 'negotiating', 'closed_won', 'closed_lost'] },
+        vehicle_details: { type: 'string', description: 'Vehicle interest' },
+        budget: { type: 'string', description: 'Budget in dollars' },
         timing: { type: 'string', description: 'When they want to buy' },
-        notes: { type: 'string', description: 'Additional notes about the lead' },
+        notes: { type: 'string', description: 'Additional notes' },
       },
       required: ['name'],
     },
@@ -74,29 +63,21 @@ const CRM_TOOLS: FunctionDeclaration[] = [
     parameters: {
       type: 'object',
       properties: {
-        lead_id: { type: 'string', description: 'The ID of the lead to update' },
-        stage: {
-          type: 'string',
-          description: 'New stage',
-          enum: ['new', 'contacted', 'qualified', 'test_drive', 'negotiating', 'closed_won', 'closed_lost'],
-        },
+        lead_id: { type: 'string', description: 'The ID of the lead' },
+        stage: { type: 'string', description: 'New stage', enum: ['new', 'contacted', 'qualified', 'test_drive', 'negotiating', 'closed_won', 'closed_lost'] },
       },
       required: ['lead_id', 'stage'],
     },
   },
   {
     name: 'log_activity',
-    description: 'Log an activity (call, text, email, test drive) for a lead',
+    description: 'Log an activity for a lead',
     parameters: {
       type: 'object',
       properties: {
-        lead_id: { type: 'string', description: 'The lead ID to log activity for' },
-        type: {
-          type: 'string',
-          description: 'Type of activity',
-          enum: ['call', 'text', 'email', 'test_drive', 'voice_note', 'note'],
-        },
-        outcome: { type: 'string', description: 'What happened / result' },
+        lead_id: { type: 'string', description: 'The lead ID' },
+        type: { type: 'string', description: 'Activity type', enum: ['call', 'text', 'email', 'test_drive', 'voice_note', 'note'] },
+        outcome: { type: 'string', description: 'What happened' },
         notes: { type: 'string', description: 'Additional notes' },
       },
       required: ['lead_id', 'type'],
@@ -110,7 +91,7 @@ const CRM_TOOLS: FunctionDeclaration[] = [
       properties: {
         lead_id: { type: 'string', description: 'The lead ID' },
         type: { type: 'string', description: 'Message type', enum: ['text', 'email'] },
-        context: { type: 'string', description: 'Any specific context or reason for the follow-up' },
+        context: { type: 'string', description: 'Context or reason for follow-up' },
       },
       required: ['lead_id', 'type'],
     },
@@ -118,17 +99,71 @@ const CRM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'get_pipeline_summary',
     description: 'Get a summary of the current sales pipeline',
-    parameters: {
-      type: 'object',
-      properties: {},
-    },
+    parameters: { type: 'object', properties: {} },
   },
   {
     name: 'get_todays_followups',
-    description: "Get leads that need follow-up today (no contact in 48+ hours)",
+    description: 'Get leads that need follow-up today (no contact in 48+ hours)',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'get_commission_formula',
+    description: 'Get the current commission formula settings (front-end %, back-end %, mini flat, pack)',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'update_commission_formula',
+    description: 'Update the commission formula. Can update any or all fields: front_end_pct, back_end_pct, mini_flat, pack_amount',
     parameters: {
       type: 'object',
-      properties: {},
+      properties: {
+        front_end_pct: { type: 'string', description: 'Front-end gross commission percentage (e.g. 25 for 25%)' },
+        back_end_pct: { type: 'string', description: 'Back-end/F&I gross commission percentage (e.g. 5 for 5%)' },
+        mini_flat: { type: 'string', description: 'Minimum flat commission per deal in dollars' },
+        pack_amount: { type: 'string', description: 'Pack amount deducted from gross before commission calculation' },
+      },
+    },
+  },
+  {
+    name: 'get_dealer_fees',
+    description: 'Get the current dealer fees (doc fee, title fee, tax rate, store pack)',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'update_dealer_fees',
+    description: 'Update dealer fees. Can update doc_fee, title_fee, tax_rate, or store_pack',
+    parameters: {
+      type: 'object',
+      properties: {
+        doc_fee: { type: 'string', description: 'Documentation fee in dollars' },
+        title_fee: { type: 'string', description: 'Title and registration fee in dollars' },
+        tax_rate: { type: 'string', description: 'Sales tax rate as a percentage (e.g. 8.25 for 8.25%)' },
+        store_pack: { type: 'string', description: 'Store pack amount in dollars' },
+      },
+    },
+  },
+  {
+    name: 'get_follow_up_sequence',
+    description: 'Get the follow-up sequence steps for a lead type',
+    parameters: {
+      type: 'object',
+      properties: {
+        lead_type: { type: 'string', description: 'Lead type', enum: ['internet', 'walk_in', 'referral', 'post_sale'] },
+      },
+      required: ['lead_type'],
+    },
+  },
+  {
+    name: 'estimate_commission_for_deal',
+    description: 'Estimate commission for a deal using the saved commission formula',
+    parameters: {
+      type: 'object',
+      properties: {
+        sale_price: { type: 'string', description: 'Sale price of the vehicle in dollars' },
+        invoice: { type: 'string', description: 'Invoice/cost of the vehicle in dollars' },
+        back_end_gross: { type: 'string', description: 'Back-end/F&I gross in dollars (optional)' },
+      },
+      required: ['sale_price', 'invoice'],
     },
   },
 ];
@@ -138,9 +173,7 @@ async function executeFunctionCall(name: string, args: Record<string, unknown>):
     case 'get_all_leads': {
       const leads = await localDB.leads.getAll();
       if (leads.length === 0) return 'No leads in the CRM yet.';
-      return JSON.stringify(leads.map((l) => ({
-        id: l.id, name: l.name, stage: l.stage, vehicle: l.vehicle_details, budget: l.budget
-      })));
+      return JSON.stringify(leads.map((l) => ({ id: l.id, name: l.name, stage: l.stage, vehicle: l.vehicle_details, budget: l.budget })));
     }
     case 'get_lead_by_name': {
       const leads = await localDB.leads.getAll();
@@ -162,7 +195,7 @@ async function executeFunctionCall(name: string, args: Record<string, unknown>):
         timing: (args.timing as string) || '',
         notes: (args.notes as string) || '',
       });
-      return `Lead created successfully: ${newLead.name} (ID: ${newLead.id})`;
+      return `Lead created: ${newLead.name} (ID: ${newLead.id})`;
     }
     case 'update_lead_stage': {
       const updated = await localDB.leads.update(args.lead_id as string, { stage: args.stage as any });
@@ -184,18 +217,16 @@ async function executeFunctionCall(name: string, args: Record<string, unknown>):
     case 'draft_followup_message': {
       const lead = await localDB.leads.getById(args.lead_id as string);
       if (!lead) return `Lead not found with ID ${args.lead_id}`;
+      const firstName = lead.name.split(' ')[0];
+      const vehicle = lead.vehicle_details || 'the vehicle';
       const isText = args.type === 'text';
-      return `Draft ready for ${lead.name}: "${isText
-        ? `Hey ${lead.name.split(' ')[0]}! Just checking in on the ${lead.vehicle_details || 'vehicle'} — still looking? I have some great options for you. Let me know if you'd like to come in!`
-        : `Hi ${lead.name},\n\nI wanted to follow up on your interest in the ${lead.vehicle_details || 'vehicle'} we discussed. I'd love to get you into the driver's seat for a test drive at your convenience.\n\nLet me know when works best!\n\nBest,\n[Your Name]`
-      }"`;
+      return isText
+        ? `Draft text for ${lead.name}: "Hey ${firstName}! Just checking in on the ${vehicle} — still looking? I have some great options for you. Let me know if you'd like to come in!"`
+        : `Draft email for ${lead.name}:\n\nHi ${lead.name},\n\nI wanted to follow up on your interest in the ${vehicle}. I'd love to get you in for a test drive at your convenience.\n\nLet me know when works best!\n\nBest,\n[Your Name]`;
     }
     case 'get_pipeline_summary': {
       const leads = await localDB.leads.getAll();
-      const byStage = leads.reduce((acc, l) => {
-        acc[l.stage] = (acc[l.stage] || 0) + 1;
-        return acc;
-      }, {} as Record<string, number>);
+      const byStage = leads.reduce((acc, l) => { acc[l.stage] = (acc[l.stage] || 0) + 1; return acc; }, {} as Record<string, number>);
       const totalValue = leads.reduce((sum, l) => sum + (l.budget || 0), 0);
       const hot = leads.filter((l) => ['negotiating', 'test_drive'].includes(l.stage)).length;
       return JSON.stringify({ totalLeads: leads.length, byStage, totalPipelineValue: totalValue, hotLeads: hot });
@@ -203,14 +234,71 @@ async function executeFunctionCall(name: string, args: Record<string, unknown>):
     case 'get_todays_followups': {
       const leads = await localDB.leads.getAll();
       const twoDaysAgo = Date.now() - 48 * 3600 * 1000;
-      const needsFollowup = leads.filter((l) => 
-        new Date(l.last_touch).getTime() < twoDaysAgo &&
-        !['closed_won', 'closed_lost'].includes(l.stage)
+      const needsFollowup = leads.filter((l) =>
+        new Date(l.last_touch).getTime() < twoDaysAgo && !['closed_won', 'closed_lost'].includes(l.stage)
       );
       if (needsFollowup.length === 0) return "You're all caught up! No leads need follow-up today.";
-      return JSON.stringify(needsFollowup.map((l) => ({
-        name: l.name, stage: l.stage, vehicle: l.vehicle_details, lastTouch: l.last_touch
-      })));
+      return JSON.stringify(needsFollowup.map((l) => ({ name: l.name, stage: l.stage, vehicle: l.vehicle_details, lastTouch: l.last_touch })));
+    }
+    case 'get_commission_formula': {
+      const settings = await localDB.settings.get();
+      const f = settings.commission_formula;
+      return JSON.stringify({
+        front_end_pct: f.front_end_pct,
+        back_end_pct: f.back_end_pct,
+        mini_flat: f.mini_flat,
+        pack_amount: f.pack_amount,
+        tier_bonuses: f.tier_bonuses,
+      });
+    }
+    case 'update_commission_formula': {
+      const settings = await localDB.settings.get();
+      const current = settings.commission_formula;
+      const updated = {
+        ...current,
+        ...(args.front_end_pct !== undefined ? { front_end_pct: parseFloat(args.front_end_pct as string) } : {}),
+        ...(args.back_end_pct !== undefined ? { back_end_pct: parseFloat(args.back_end_pct as string) } : {}),
+        ...(args.mini_flat !== undefined ? { mini_flat: parseFloat(args.mini_flat as string) } : {}),
+        ...(args.pack_amount !== undefined ? { pack_amount: parseFloat(args.pack_amount as string) } : {}),
+      };
+      await localDB.settings.update({ commission_formula: updated });
+      return `Commission formula updated: ${updated.front_end_pct}% front / ${updated.back_end_pct}% back / $${updated.mini_flat} mini / $${updated.pack_amount} pack`;
+    }
+    case 'get_dealer_fees': {
+      const settings = await localDB.settings.get();
+      const f = settings.dealer_fees;
+      return JSON.stringify({ doc_fee: f.doc_fee, title_fee: f.title_fee, tax_rate: f.tax_rate, store_pack: f.store_pack });
+    }
+    case 'update_dealer_fees': {
+      const settings = await localDB.settings.get();
+      const current = settings.dealer_fees;
+      const updated = {
+        ...current,
+        ...(args.doc_fee !== undefined ? { doc_fee: parseFloat(args.doc_fee as string) } : {}),
+        ...(args.title_fee !== undefined ? { title_fee: parseFloat(args.title_fee as string) } : {}),
+        ...(args.tax_rate !== undefined ? { tax_rate: parseFloat(args.tax_rate as string) } : {}),
+        ...(args.store_pack !== undefined ? { store_pack: parseFloat(args.store_pack as string) } : {}),
+      };
+      await localDB.settings.update({ dealer_fees: updated });
+      return `Dealer fees updated: Doc Fee $${updated.doc_fee}, Title $${updated.title_fee}, Tax ${updated.tax_rate}%, Pack $${updated.store_pack}`;
+    }
+    case 'get_follow_up_sequence': {
+      const settings = await localDB.settings.get();
+      const seq = settings.follow_up_sequences.find((s) => s.lead_type === args.lead_type);
+      if (!seq) return `No follow-up sequence found for ${args.lead_type}`;
+      return JSON.stringify(seq);
+    }
+    case 'estimate_commission_for_deal': {
+      const settings = await localDB.settings.get();
+      const f = settings.commission_formula;
+      const salePrice = parseFloat(args.sale_price as string) || 0;
+      const invoice = parseFloat(args.invoice as string) || 0;
+      const backEndGross = parseFloat((args.back_end_gross as string) || '0') || 0;
+      const frontGross = Math.max(0, salePrice - invoice - f.pack_amount);
+      const frontComm = frontGross * (f.front_end_pct / 100);
+      const backComm = backEndGross * (f.back_end_pct / 100);
+      const total = Math.max(frontComm + backComm, f.mini_flat);
+      return `Commission estimate for $${salePrice.toLocaleString()} sale:\n• Front gross: $${frontGross.toLocaleString()} → $${frontComm.toFixed(0)} (${f.front_end_pct}%)\n• Back/F&I: $${backEndGross.toLocaleString()} → $${backComm.toFixed(0)} (${f.back_end_pct}%)\n• Total commission: $${total.toFixed(2)} (mini: $${f.mini_flat})`;
     }
     default:
       return `Unknown function: ${name}`;
@@ -222,25 +310,24 @@ export async function sendGeminiMessage(
   model: GeminiModel,
   history: GeminiMessage[],
   userMessage: string,
-  onUpdate?: (text: string) => void
 ): Promise<string> {
   if (!apiKey) {
-    return "Please add your Gemini API key in Settings to use AI features.";
+    return 'Please add your Gemini API key in Settings to use AI features.';
   }
 
-  const systemInstruction = `You are RepVault AI, a personal car sales assistant for an individual car salesman. 
-You have direct access to their CRM data and can read, create, and update leads, log activities, and draft messages.
-Be concise, helpful, and use a professional but friendly tone. 
-When creating leads from voice, extract all mentioned details (name, vehicle interest, budget, timing).
-Always confirm what you did after completing an action.
+  const settings = await localDB.settings.get();
+  const repName = settings.rep_name || 'the salesperson';
+  const dealership = settings.dealership_name ? ` at ${settings.dealership_name}` : '';
+
+  const systemInstruction = `You are RepVault AI, a personal car sales assistant for ${repName}${dealership}.
+You have direct access to their CRM data and settings. You can read/create/update leads, log activities, draft messages, and read/update commission formula and dealer fees.
+Commission formula: ${settings.commission_formula.front_end_pct}% front / ${settings.commission_formula.back_end_pct}% back / $${settings.commission_formula.mini_flat} mini / $${settings.commission_formula.pack_amount} pack.
+Dealer fees: Doc $${settings.dealer_fees.doc_fee} / Title $${settings.dealer_fees.title_fee} / Tax ${settings.dealer_fees.tax_rate}%.
+Be concise and professional. When making changes, confirm what you did.
 Current date: ${new Date().toLocaleDateString()}`;
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-  const messages = [
-    ...history,
-    { role: 'user' as const, parts: [{ text: userMessage }] },
-  ];
+  const messages = [...history, { role: 'user' as const, parts: [{ text: userMessage }] }];
 
   let attempts = 0;
   let responseText = '';
@@ -251,10 +338,7 @@ Current date: ${new Date().toLocaleDateString()}`;
       contents: messages,
       tools: [{ function_declarations: CRM_TOOLS }],
       tool_config: { function_calling_config: { mode: 'AUTO' } },
-      generation_config: {
-        temperature: 0.7,
-        max_output_tokens: 1024,
-      },
+      generation_config: { temperature: 0.7, max_output_tokens: 1024 },
     };
 
     const response = await fetch(url, {
@@ -282,16 +366,12 @@ Current date: ${new Date().toLocaleDateString()}`;
     }
 
     messages.push({ role: 'model', parts });
-
     const functionResults = [];
     for (const part of functionCalls) {
       const { name, args } = part.functionCall;
       const result = await executeFunctionCall(name, args);
-      functionResults.push({
-        functionResponse: { name, response: { result } },
-      });
+      functionResults.push({ functionResponse: { name, response: { result } } });
     }
-
     messages.push({ role: 'user', parts: functionResults });
     attempts++;
   }
@@ -307,7 +387,6 @@ export async function generateImageWithGemini(
   if (!apiKey) return null;
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -317,15 +396,11 @@ export async function generateImageWithGemini(
     }),
   });
 
-  if (!response.ok) {
-    throw new Error(`Image generation error: ${response.status}`);
-  }
+  if (!response.ok) throw new Error(`Image generation error: ${response.status}`);
 
   const data = await response.json();
   const parts = data.candidates?.[0]?.content?.parts || [];
   const imagePart = parts.find((p: any) => p.inlineData?.mimeType?.startsWith('image/'));
-  if (imagePart) {
-    return `data:${imagePart.inlineData.mimeType};base64,${imagePart.inlineData.data}`;
-  }
+  if (imagePart) return `data:${imagePart.inlineData.mimeType};base64,${imagePart.inlineData.data}`;
   return null;
 }

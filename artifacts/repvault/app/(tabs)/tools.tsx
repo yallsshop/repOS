@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  TextInput, Alert, Platform, Modal, KeyboardAvoidingView
+  TextInput, Alert, Platform, Modal, KeyboardAvoidingView,
 } from 'react-native';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,23 +9,17 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useColors } from '@/hooks/useColors';
 import { useApp } from '@/contexts/AppContext';
 
-function calcMonthly(price: number, tradeIn: number, downPayment: number, rate: number, months: number): number {
-  const principal = price - tradeIn - downPayment;
+function calcMonthly(principal: number, rate: number, months: number): number {
   if (principal <= 0) return 0;
   if (rate === 0) return principal / months;
   const r = rate / 100 / 12;
   return (principal * r * Math.pow(1 + r, months)) / (Math.pow(1 + r, months) - 1);
 }
 
-function calcCommission(salePrice: number, invoice: number, commissionPct: number, minFlat: number): number {
-  const grossProfit = salePrice - invoice;
-  const gross = grossProfit * (commissionPct / 100);
-  return Math.max(gross, minFlat);
-}
-
 export default function ToolsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { settings, estimateCommission, calcOTDPrice } = useApp();
 
   const [showPayCalc, setShowPayCalc] = useState(false);
   const [showCommCalc, setShowCommCalc] = useState(false);
@@ -37,13 +31,12 @@ export default function ToolsScreen() {
   const [downPayment, setDownPayment] = useState('0');
   const [rate, setRate] = useState('6.9');
   const [term, setTerm] = useState('60');
-  const [monthly, setMonthly] = useState<number | null>(null);
+  const [payResult, setPayResult] = useState<{ monthly: number; otdPrice: number; fees: Record<string, number> } | null>(null);
 
   const [salePrice, setSalePrice] = useState('');
   const [invoice, setInvoice] = useState('');
-  const [commPct, setCommPct] = useState('25');
-  const [minFlat, setMinFlat] = useState('150');
-  const [commResult, setCommResult] = useState<number | null>(null);
+  const [backEndGross, setBackEndGross] = useState('0');
+  const [commResult, setCommResult] = useState<{ frontGross: number; commission: number } | null>(null);
 
   const [tdName, setTdName] = useState('');
   const [tdVehicle, setTdVehicle] = useState('');
@@ -56,92 +49,56 @@ export default function ToolsScreen() {
   const topPad = Platform.OS === 'web' ? Math.max(insets.top, 67) : insets.top;
   const botPad = Platform.OS === 'web' ? Math.max(insets.bottom, 34) : insets.bottom;
 
+  const { dealer_fees, commission_formula } = settings;
+  const hasCustomFees = dealer_fees.doc_fee > 0 || dealer_fees.tax_rate > 0;
+
   function computePayment() {
     const p = parseFloat(price) || 0;
     const t = parseFloat(tradeIn) || 0;
     const d = parseFloat(downPayment) || 0;
     const r = parseFloat(rate) || 0;
     const mo = parseInt(term) || 60;
-    setMonthly(calcMonthly(p, t, d, r, mo));
+    const { otdPrice, fees } = calcOTDPrice(p, t, d);
+    const financedAmount = otdPrice;
+    const monthly = calcMonthly(financedAmount, r, mo);
+    setPayResult({ monthly, otdPrice, fees });
   }
 
   function computeCommission() {
     const sp = parseFloat(salePrice) || 0;
     const inv = parseFloat(invoice) || 0;
-    const cp = parseFloat(commPct) || 25;
-    const mf = parseFloat(minFlat) || 150;
-    setCommResult(calcCommission(sp, inv, cp, mf));
+    const beg = parseFloat(backEndGross) || 0;
+    const result = estimateCommission(sp, inv, beg);
+    setCommResult({ frontGross: result.frontGross, commission: result.commission });
   }
 
   function logTestDrive() {
     if (!tdName) { Alert.alert('Enter customer name'); return; }
-    setTdLogs((prev) => [{
-      name: tdName, vehicle: tdVehicle, notes: tdNotes,
-      time: new Date().toLocaleTimeString(),
-    }, ...prev]);
+    setTdLogs((prev) => [{ name: tdName, vehicle: tdVehicle, notes: tdNotes, time: new Date().toLocaleTimeString() }, ...prev]);
     setTdName(''); setTdVehicle(''); setTdNotes('');
-    Alert.alert('Test drive logged!');
+    Alert.alert('Logged!', 'Test drive recorded.');
   }
 
   function lookupVin() {
     if (vin.length < 17) { Alert.alert('Enter a valid 17-character VIN'); return; }
-    setVinData({
-      Year: '2025',
-      Make: 'Toyota',
-      Model: 'Tacoma',
-      Trim: 'TRD Off-Road',
-      Engine: '2.4L Turbo 4-cyl',
-      Drivetrain: '4WD',
-      Fuel: 'Gasoline',
-      'Body Style': 'Pickup Truck',
-    });
+    setVinData({ Year: '2025', Make: 'Toyota', Model: 'Tacoma', Trim: 'TRD Off-Road', Engine: '2.4L Turbo 4-cyl', Drivetrain: '4WD', Fuel: 'Gasoline', 'Body Style': 'Pickup Truck' });
   }
 
   const toolCards = [
-    {
-      icon: 'calculator',
-      label: 'Payment Calculator',
-      sub: 'Estimate monthly payments',
-      onPress: () => setShowPayCalc(true),
-      color: colors.info,
-    },
-    {
-      icon: 'trending-up',
-      label: 'Commission Forecaster',
-      sub: 'Estimate your gross',
-      onPress: () => setShowCommCalc(true),
-      color: colors.success,
-    },
-    {
-      icon: 'navigation',
-      label: 'Test Drive Logger',
-      sub: 'Log and track test drives',
-      onPress: () => setShowTestDrive(true),
-      color: colors.warning,
-    },
-    {
-      icon: 'search',
-      label: 'VIN Lookup',
-      sub: 'Decode vehicle info',
-      onPress: () => setShowVinInfo(true),
-      color: colors.primary,
-    },
+    { icon: 'calculator', label: 'Payment Calculator', sub: hasCustomFees ? 'True OTD pricing' : 'Estimate monthly payments', onPress: () => setShowPayCalc(true), color: colors.info },
+    { icon: 'trending-up', label: 'Commission Forecaster', sub: `${commission_formula.front_end_pct}% front / ${commission_formula.back_end_pct}% back`, onPress: () => setShowCommCalc(true), color: colors.success },
+    { icon: 'navigation', label: 'Test Drive Logger', sub: 'Log and track test drives', onPress: () => setShowTestDrive(true), color: colors.warning },
+    { icon: 'search', label: 'VIN Lookup', sub: 'Decode vehicle info', onPress: () => setShowVinInfo(true), color: colors.primary },
   ];
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <LinearGradient
-        colors={[colors.card, colors.background]}
-        style={[styles.header, { paddingTop: topPad + 16 }]}
-      >
+      <LinearGradient colors={[colors.card, colors.background]} style={[styles.header, { paddingTop: topPad + 16 }]}>
         <Text style={[styles.title, { color: colors.foreground }]}>Tools</Text>
         <Text style={[styles.sub, { color: colors.mutedForeground }]}>Lot & sales utilities</Text>
       </LinearGradient>
 
-      <ScrollView
-        contentContainerStyle={[styles.scroll, { paddingBottom: botPad + 100 }]}
-        showsVerticalScrollIndicator={false}
-      >
+      <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: botPad + 100 }]} showsVerticalScrollIndicator={false}>
         <View style={styles.grid}>
           {toolCards.map((card) => (
             <TouchableOpacity
@@ -158,6 +115,15 @@ export default function ToolsScreen() {
             </TouchableOpacity>
           ))}
         </View>
+
+        {hasCustomFees && (
+          <View style={[styles.feeBanner, { backgroundColor: colors.primary + '12', borderColor: colors.primary + '33' }]}>
+            <Feather name="info" size={14} color={colors.primary} />
+            <Text style={[styles.feeBannerText, { color: colors.primary }]}>
+              Your fees: Doc ${dealer_fees.doc_fee} · Title ${dealer_fees.title_fee} · Tax {dealer_fees.tax_rate}% are applied automatically
+            </Text>
+          </View>
+        )}
 
         {tdLogs.length > 0 && (
           <View style={styles.logsSection}>
@@ -205,16 +171,46 @@ export default function ToolsScreen() {
                   />
                 </View>
               ))}
+
+              {hasCustomFees && (
+                <View style={[styles.feesNote, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <Text style={[styles.feesNoteTitle, { color: colors.foreground }]}>Your Dealer Fees Applied</Text>
+                  {[
+                    { label: 'Doc Fee', value: `$${dealer_fees.doc_fee}` },
+                    { label: 'Title Fee', value: `$${dealer_fees.title_fee}` },
+                    { label: `Tax (${dealer_fees.tax_rate}%)`, value: 'auto-calculated' },
+                    ...(dealer_fees.store_pack > 0 ? [{ label: 'Store Pack', value: `$${dealer_fees.store_pack}` }] : []),
+                  ].map((row) => (
+                    <View key={row.label} style={styles.feeRow}>
+                      <Text style={[styles.feeLabel, { color: colors.mutedForeground }]}>{row.label}</Text>
+                      <Text style={[styles.feeVal, { color: colors.foreground }]}>{row.value}</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+
               <TouchableOpacity style={[styles.calcBtn, { backgroundColor: colors.primary }]} onPress={computePayment}>
                 <Text style={[styles.calcBtnText, { color: colors.primaryForeground }]}>Calculate</Text>
               </TouchableOpacity>
-              {monthly !== null && (
+
+              {payResult !== null && (
                 <View style={[styles.result, { backgroundColor: colors.card, borderColor: colors.primary + '55' }]}>
                   <Text style={[styles.resultLabel, { color: colors.mutedForeground }]}>Estimated Monthly</Text>
-                  <Text style={[styles.resultValue, { color: colors.primary }]}>${monthly.toFixed(2)}/mo</Text>
-                  <Text style={[styles.resultSub, { color: colors.mutedForeground }]}>
-                    {term} months @ {rate}% APR
-                  </Text>
+                  <Text style={[styles.resultValue, { color: colors.primary }]}>${payResult.monthly.toFixed(2)}/mo</Text>
+                  <Text style={[styles.resultSub, { color: colors.mutedForeground }]}>{term} months @ {rate}% APR</Text>
+                  {hasCustomFees && (
+                    <>
+                      <View style={[styles.divider, { backgroundColor: colors.border }]} />
+                      <Text style={[styles.otdLabel, { color: colors.mutedForeground }]}>True Out-the-Door</Text>
+                      <Text style={[styles.otdValue, { color: colors.foreground }]}>${payResult.otdPrice.toLocaleString(undefined, { maximumFractionDigits: 0 })}</Text>
+                      {Object.entries(payResult.fees).map(([k, v]) => (
+                        <View key={k} style={styles.feeRow}>
+                          <Text style={[styles.feeLabel, { color: colors.mutedForeground }]}>{k}</Text>
+                          <Text style={[styles.feeVal, { color: colors.foreground }]}>${typeof v === 'number' ? v.toFixed(0) : v}</Text>
+                        </View>
+                      ))}
+                    </>
+                  )}
                 </View>
               )}
             </ScrollView>
@@ -223,45 +219,68 @@ export default function ToolsScreen() {
       </Modal>
 
       <Modal visible={showCommCalc} animationType="slide" presentationStyle="pageSheet">
-        <View style={[styles.modal, { backgroundColor: colors.background }]}>
-          <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
-            <Text style={[styles.modalTitle, { color: colors.foreground }]}>Commission Forecaster</Text>
-            <TouchableOpacity onPress={() => setShowCommCalc(false)}>
-              <Feather name="x" size={22} color={colors.foreground} />
-            </TouchableOpacity>
-          </View>
-          <ScrollView contentContainerStyle={styles.modalBody}>
-            {[
-              { label: 'Sale Price ($)', value: salePrice, setter: setSalePrice },
-              { label: 'Invoice / Cost ($)', value: invoice, setter: setInvoice },
-              { label: 'Commission % of Gross', value: commPct, setter: setCommPct },
-              { label: 'Minimum Flat ($)', value: minFlat, setter: setMinFlat },
-            ].map(({ label, value, setter }) => (
-              <View key={label} style={styles.field}>
-                <Text style={[styles.fieldLabel, { color: colors.mutedForeground }]}>{label}</Text>
-                <TextInput
-                  style={[styles.fieldInput, { backgroundColor: colors.muted, color: colors.foreground, borderColor: colors.border }]}
-                  value={value}
-                  onChangeText={setter}
-                  keyboardType="decimal-pad"
-                  placeholderTextColor={colors.mutedForeground}
-                />
-              </View>
-            ))}
-            <TouchableOpacity style={[styles.calcBtn, { backgroundColor: colors.primary }]} onPress={computeCommission}>
-              <Text style={[styles.calcBtnText, { color: colors.primaryForeground }]}>Calculate</Text>
-            </TouchableOpacity>
-            {commResult !== null && (
-              <View style={[styles.result, { backgroundColor: colors.card, borderColor: colors.success + '55' }]}>
-                <Text style={[styles.resultLabel, { color: colors.mutedForeground }]}>Estimated Commission</Text>
-                <Text style={[styles.resultValue, { color: colors.success }]}>${commResult.toFixed(2)}</Text>
-                <Text style={[styles.resultSub, { color: colors.mutedForeground }]}>
-                  Gross: ${(parseFloat(salePrice || '0') - parseFloat(invoice || '0')).toLocaleString()}
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
+          <View style={[styles.modal, { backgroundColor: colors.background }]}>
+            <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
+              <Text style={[styles.modalTitle, { color: colors.foreground }]}>Commission Forecaster</Text>
+              <TouchableOpacity onPress={() => setShowCommCalc(false)}>
+                <Feather name="x" size={22} color={colors.foreground} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView contentContainerStyle={styles.modalBody}>
+              <View style={[styles.formulaBadge, { backgroundColor: colors.primary + '12', borderColor: colors.primary + '33' }]}>
+                <MaterialCommunityIcons name="cash-multiple" size={14} color={colors.primary} />
+                <Text style={[styles.formulaBadgeText, { color: colors.primary }]}>
+                  {commission_formula.front_end_pct}% front / {commission_formula.back_end_pct}% back / ${commission_formula.mini_flat} mini / ${commission_formula.pack_amount} pack
                 </Text>
               </View>
-            )}
-          </ScrollView>
-        </View>
+
+              {[
+                { label: 'Sale Price ($)', value: salePrice, setter: setSalePrice, placeholder: '50000' },
+                { label: 'Invoice / Cost ($)', value: invoice, setter: setInvoice, placeholder: '46000' },
+                { label: 'Back-End / F&I Gross ($)', value: backEndGross, setter: setBackEndGross, placeholder: '0' },
+              ].map(({ label, value, setter, placeholder }) => (
+                <View key={label} style={styles.field}>
+                  <Text style={[styles.fieldLabel, { color: colors.mutedForeground }]}>{label}</Text>
+                  <TextInput
+                    style={[styles.fieldInput, { backgroundColor: colors.muted, color: colors.foreground, borderColor: colors.border }]}
+                    value={value}
+                    onChangeText={setter}
+                    keyboardType="decimal-pad"
+                    placeholder={placeholder}
+                    placeholderTextColor={colors.mutedForeground}
+                  />
+                </View>
+              ))}
+
+              <TouchableOpacity style={[styles.calcBtn, { backgroundColor: colors.primary }]} onPress={computeCommission}>
+                <Text style={[styles.calcBtnText, { color: colors.primaryForeground }]}>Calculate My Commission</Text>
+              </TouchableOpacity>
+
+              {commResult !== null && (
+                <View style={[styles.result, { backgroundColor: colors.card, borderColor: colors.success + '55' }]}>
+                  <Text style={[styles.resultLabel, { color: colors.mutedForeground }]}>My Commission</Text>
+                  <Text style={[styles.resultValue, { color: colors.success }]}>${commResult.commission.toFixed(2)}</Text>
+                  <View style={[styles.divider, { backgroundColor: colors.border }]} />
+                  <View style={styles.feeRow}>
+                    <Text style={[styles.feeLabel, { color: colors.mutedForeground }]}>Front Gross (after pack)</Text>
+                    <Text style={[styles.feeVal, { color: colors.foreground }]}>${commResult.frontGross.toLocaleString()}</Text>
+                  </View>
+                  <View style={styles.feeRow}>
+                    <Text style={[styles.feeLabel, { color: colors.mutedForeground }]}>Pack Deducted</Text>
+                    <Text style={[styles.feeVal, { color: colors.foreground }]}>${commission_formula.pack_amount.toLocaleString()}</Text>
+                  </View>
+                  <View style={styles.feeRow}>
+                    <Text style={[styles.feeLabel, { color: colors.mutedForeground }]}>Mini Applied?</Text>
+                    <Text style={[styles.feeVal, { color: colors.foreground }]}>
+                      {commResult.commission === commission_formula.mini_flat ? `Yes ($${commission_formula.mini_flat})` : 'No'}
+                    </Text>
+                  </View>
+                </View>
+              )}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <Modal visible={showTestDrive} animationType="slide" presentationStyle="pageSheet">
@@ -351,139 +370,55 @@ export default function ToolsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  header: {
-    paddingHorizontal: 20,
-    paddingBottom: 20,
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: '800',
-    letterSpacing: -0.5,
-  },
-  sub: {
-    fontSize: 14,
-    marginTop: 2,
-  },
-  scroll: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    gap: 16,
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-  },
+  header: { paddingHorizontal: 20, paddingBottom: 20 },
+  title: { fontSize: 28, fontWeight: '800', letterSpacing: -0.5 },
+  sub: { fontSize: 14, marginTop: 2 },
+  scroll: { paddingHorizontal: 16, paddingTop: 16, gap: 16 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   toolCard: {
-    width: '47%',
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 16,
-    gap: 8,
+    width: '47%', borderRadius: 14, borderWidth: 1, padding: 16, gap: 8,
     ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.06,
-        shadowRadius: 4,
-      },
+      ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 4 },
       android: { elevation: 2 },
     }),
   },
-  toolIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  toolLabel: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  toolSub: {
-    fontSize: 12,
-  },
-  logsSection: {
-    gap: 8,
-    marginTop: 8,
-  },
-  logsTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  logItem: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    padding: 12,
-  },
+  toolIcon: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  toolLabel: { fontSize: 14, fontWeight: '700' },
+  toolSub: { fontSize: 12 },
+  feeBanner: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', borderRadius: 10, borderWidth: 1, padding: 12 },
+  feeBannerText: { flex: 1, fontSize: 12, fontWeight: '500', lineHeight: 17 },
+  logsSection: { gap: 8, marginTop: 4 },
+  logsTitle: { fontSize: 16, fontWeight: '700' },
+  logItem: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, borderRadius: 10, borderWidth: 1, padding: 12 },
   logInfo: { flex: 1, gap: 2 },
   logName: { fontSize: 14, fontWeight: '600' },
   logVehicle: { fontSize: 12 },
   logNotes: { fontSize: 12, marginTop: 2 },
   modal: { flex: 1 },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 60,
-    paddingBottom: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-  },
-  modalBody: {
-    padding: 20,
-    gap: 16,
-  },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 60, paddingBottom: 16, borderBottomWidth: StyleSheet.hairlineWidth },
+  modalTitle: { fontSize: 20, fontWeight: '700' },
+  modalBody: { padding: 20, gap: 14 },
+  formulaBadge: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 10, borderWidth: 1, padding: 10 },
+  formulaBadgeText: { flex: 1, fontSize: 12, fontWeight: '600' },
+  feesNote: { borderRadius: 12, borderWidth: 1, padding: 14, gap: 8 },
+  feesNoteTitle: { fontSize: 13, fontWeight: '700' },
+  feeRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  feeLabel: { fontSize: 12 },
+  feeVal: { fontSize: 12, fontWeight: '600' },
   field: { gap: 6 },
   fieldLabel: { fontSize: 13, fontWeight: '600' },
-  fieldInput: {
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    fontSize: 15,
-  },
-  calcBtn: {
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  calcBtnText: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  result: {
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 16,
-    alignItems: 'center',
-    gap: 4,
-  },
+  fieldInput: { borderRadius: 10, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 10, fontSize: 15 },
+  calcBtn: { borderRadius: 12, paddingVertical: 14, alignItems: 'center', marginTop: 4 },
+  calcBtnText: { fontSize: 16, fontWeight: '700' },
+  divider: { height: StyleSheet.hairlineWidth, marginVertical: 6 },
+  result: { borderRadius: 12, borderWidth: 1, padding: 16, alignItems: 'center', gap: 6 },
   resultLabel: { fontSize: 13, fontWeight: '600' },
   resultValue: { fontSize: 32, fontWeight: '800' },
   resultSub: { fontSize: 12 },
-  vinResult: {
-    borderRadius: 12,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  vinRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
+  otdLabel: { fontSize: 13, fontWeight: '600', marginTop: 4 },
+  otdValue: { fontSize: 22, fontWeight: '800' },
+  vinResult: { borderRadius: 12, borderWidth: 1, overflow: 'hidden' },
+  vinRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   vinKey: { fontSize: 13 },
   vinVal: { fontSize: 13, fontWeight: '600' },
 });
