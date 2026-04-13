@@ -345,14 +345,12 @@ export default function OnboardingWizard({ onComplete }: Props) {
     if (step === 0) {
       const updates: Partial<typeof settings> = {
         rep_name: repName.trim(),
-        dealership_name: PLACES_API_KEY && selectedPlace ? selectedPlace.name : dealershipQuery.trim(),
+        dealership_name: selectedPlace ? selectedPlace.name : dealershipQuery.trim(),
+        dealership_address: selectedPlace ? selectedPlace.address : '',
+        dealership_phone: selectedPlace ? selectedPlace.phone : '',
+        dealership_website: selectedPlace ? selectedPlace.website : '',
+        dealership_place_id: selectedPlace ? selectedPlace.placeId : '',
       };
-      if (selectedPlace) {
-        updates.dealership_address = selectedPlace.address;
-        updates.dealership_phone = selectedPlace.phone;
-        updates.dealership_website = selectedPlace.website;
-        updates.dealership_place_id = selectedPlace.placeId;
-      }
       await updateSettings(updates);
       setStep(1);
     } else if (step === 1) {

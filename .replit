@@ -34,4 +34,3 @@ externalPort = 3000
 [userenv]
 
 [userenv.shared]
-EXPO_PUBLIC_GOOGLE_PLACES_API_KEY = "AIzaSyAIUZTUfFc_ZfdCoYJasUO-fL1b57JqLd8"
