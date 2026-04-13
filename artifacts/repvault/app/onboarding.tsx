@@ -253,7 +253,7 @@ export default function OnboardingWizard({ onComplete }: Props) {
     }
   }
 
-  function handleApproveParsed() {
+  async function handleApproveParsed() {
     if (!parsedFormula) return;
     const base = settings.commission_formula;
     const merged: CommissionFormula = {
@@ -269,7 +269,7 @@ export default function OnboardingWizard({ onComplete }: Props) {
       ...(parsedFormula.unit_bonus !== undefined ? { unit_bonus: parsedFormula.unit_bonus } : {}),
       ...(parsedFormula.house_deal_split !== undefined ? { house_deal_split: parsedFormula.house_deal_split } : {}),
     };
-    updateCommissionFormula(merged);
+    await updateCommissionFormula(merged);
     setParseState('approved');
   }
 
@@ -290,15 +290,38 @@ export default function OnboardingWizard({ onComplete }: Props) {
     setParseState('editing');
   }
 
-  function handleSaveEdited() {
+  async function handleSaveEdited() {
     let advanced: Partial<CommissionFormula> = {};
     if (editAdvancedJson.trim()) {
+      let parsed: unknown;
       try {
-        advanced = JSON.parse(editAdvancedJson.trim());
+        parsed = JSON.parse(editAdvancedJson.trim());
       } catch {
         Alert.alert('Invalid JSON', 'Please fix the advanced fields JSON before saving.');
         return;
       }
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        Alert.alert('Invalid JSON', 'Advanced fields must be a JSON object.');
+        return;
+      }
+      const p = parsed as Record<string, unknown>;
+      if (p.volume_bonuses !== undefined && !Array.isArray(p.volume_bonuses)) {
+        Alert.alert('Invalid JSON', 'volume_bonuses must be an array of {units, bonus_per_unit}.');
+        return;
+      }
+      if (p.tier_bonuses !== undefined && !Array.isArray(p.tier_bonuses)) {
+        Alert.alert('Invalid JSON', 'tier_bonuses must be an array of {units, bonus}.');
+        return;
+      }
+      if (p.spiffs !== undefined && (typeof p.spiffs !== 'object' || Array.isArray(p.spiffs))) {
+        Alert.alert('Invalid JSON', 'spiffs must be an object of {category: amount}.');
+        return;
+      }
+      if (p.retro_pay !== undefined && (typeof p.retro_pay !== 'object' || Array.isArray(p.retro_pay))) {
+        Alert.alert('Invalid JSON', 'retro_pay must be an object with threshold_units and amount.');
+        return;
+      }
+      advanced = p as Partial<CommissionFormula>;
     }
     const formula: CommissionFormula = {
       ...settings.commission_formula,
@@ -313,7 +336,7 @@ export default function OnboardingWizard({ onComplete }: Props) {
       ...(advanced.retro_pay ? { retro_pay: advanced.retro_pay } : {}),
       ...(advanced.tier_bonuses ? { tier_bonuses: advanced.tier_bonuses } : {}),
     };
-    updateCommissionFormula(formula);
+    await updateCommissionFormula(formula);
     setParseState('approved');
   }
 
