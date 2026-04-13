@@ -256,18 +256,23 @@ export default function OnboardingWizard({ onComplete }: Props) {
   async function handleApproveParsed() {
     if (!parsedFormula) return;
     const base = settings.commission_formula;
+    const toNum = (v: unknown): number | undefined => {
+      if (v === undefined || v === null) return undefined;
+      const n = typeof v === 'number' ? v : parseFloat(String(v));
+      return isFinite(n) ? n : undefined;
+    };
     const merged: CommissionFormula = {
       ...base,
-      ...(parsedFormula.front_end_pct !== undefined ? { front_end_pct: parsedFormula.front_end_pct } : {}),
-      ...(parsedFormula.back_end_pct !== undefined ? { back_end_pct: parsedFormula.back_end_pct } : {}),
-      ...(parsedFormula.mini_flat !== undefined ? { mini_flat: parsedFormula.mini_flat } : {}),
-      ...(parsedFormula.pack_amount !== undefined ? { pack_amount: parsedFormula.pack_amount } : {}),
-      ...(parsedFormula.tier_bonuses !== undefined ? { tier_bonuses: parsedFormula.tier_bonuses } : {}),
-      ...(parsedFormula.volume_bonuses !== undefined ? { volume_bonuses: parsedFormula.volume_bonuses } : {}),
-      ...(parsedFormula.spiffs !== undefined ? { spiffs: parsedFormula.spiffs } : {}),
-      ...(parsedFormula.retro_pay !== undefined ? { retro_pay: parsedFormula.retro_pay } : {}),
-      ...(parsedFormula.unit_bonus !== undefined ? { unit_bonus: parsedFormula.unit_bonus } : {}),
-      ...(parsedFormula.house_deal_split !== undefined ? { house_deal_split: parsedFormula.house_deal_split } : {}),
+      ...(toNum(parsedFormula.front_end_pct) !== undefined ? { front_end_pct: toNum(parsedFormula.front_end_pct)! } : {}),
+      ...(toNum(parsedFormula.back_end_pct) !== undefined ? { back_end_pct: toNum(parsedFormula.back_end_pct)! } : {}),
+      ...(toNum(parsedFormula.mini_flat) !== undefined ? { mini_flat: toNum(parsedFormula.mini_flat)! } : {}),
+      ...(toNum(parsedFormula.pack_amount) !== undefined ? { pack_amount: toNum(parsedFormula.pack_amount)! } : {}),
+      ...(toNum(parsedFormula.unit_bonus) !== undefined ? { unit_bonus: toNum(parsedFormula.unit_bonus)! } : {}),
+      ...(toNum(parsedFormula.house_deal_split) !== undefined ? { house_deal_split: toNum(parsedFormula.house_deal_split)! } : {}),
+      ...(Array.isArray(parsedFormula.tier_bonuses) ? { tier_bonuses: parsedFormula.tier_bonuses } : {}),
+      ...(Array.isArray(parsedFormula.volume_bonuses) ? { volume_bonuses: parsedFormula.volume_bonuses } : {}),
+      ...(parsedFormula.spiffs && typeof parsedFormula.spiffs === 'object' && !Array.isArray(parsedFormula.spiffs) ? { spiffs: parsedFormula.spiffs } : {}),
+      ...(parsedFormula.retro_pay && typeof parsedFormula.retro_pay === 'object' ? { retro_pay: parsedFormula.retro_pay } : {}),
     };
     await updateCommissionFormula(merged);
     setParseState('approved');
