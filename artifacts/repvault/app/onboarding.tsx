@@ -197,6 +197,7 @@ export default function OnboardingWizard({ onComplete }: Props) {
       const msg = e instanceof Error ? e.message : 'Could not analyze the plan.';
       Alert.alert('Parse error', `${msg} Please try again or enter manually.`);
       setParseState('idle');
+      setCommissionMode('idle');
     }
   }
 
