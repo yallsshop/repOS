@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, TextInput,
   KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert,
@@ -94,6 +94,10 @@ export default function OnboardingWizard({ onComplete }: Props) {
       : null
   );
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
+  }, []);
 
   const [commissionMode, setCommissionMode] = useState<CommissionMode>('idle');
   const [describeInput, setDescribeInput] = useState('');
@@ -199,6 +203,16 @@ export default function OnboardingWizard({ onComplete }: Props) {
       setParseState('idle');
       setCommissionMode('idle');
     }
+  }
+
+  function resetParseSession() {
+    setParseHistory([]);
+    setCurrentQuestion('');
+    setQuestionReply('');
+    setParsedFormula(null);
+    setCapturedImageBase64('');
+    setCapturedImageMimeType('');
+    setParseState('idle');
   }
 
   async function handleDescribeAnalyze() {
@@ -529,10 +543,10 @@ export default function OnboardingWizard({ onComplete }: Props) {
                   <Text style={[S.modeLabel, { color: cs.mutedForeground }]}>How would you like to set up your commission plan?</Text>
                   <View style={S.modeGrid}>
                       {[
-                        { key: 'describe', icon: 'text-box-outline', title: 'Describe it', sub: 'Type your plan in plain English', ai: true, onPress: () => setCommissionMode('describe') },
-                        { key: 'photo', icon: 'camera-outline', title: 'Take a photo', sub: 'Snap your pay plan sheet', ai: true, onPress: handleTakePhoto },
-                        { key: 'upload', icon: 'file-upload-outline', title: 'Upload file', sub: 'Image or PDF of your plan', ai: true, onPress: handleUploadFile },
-                        { key: 'manual', icon: 'pencil-outline', title: 'Enter manually', sub: 'Type in each field yourself', ai: false, onPress: () => setCommissionMode('manual') },
+                        { key: 'describe', icon: 'text-box-outline', title: 'Describe it', sub: 'Type your plan in plain English', ai: true, onPress: () => { resetParseSession(); setCommissionMode('describe'); } },
+                        { key: 'photo', icon: 'camera-outline', title: 'Take a photo', sub: 'Snap your pay plan sheet', ai: true, onPress: () => { resetParseSession(); handleTakePhoto(); } },
+                        { key: 'upload', icon: 'file-upload-outline', title: 'Upload file', sub: 'Image or PDF of your plan', ai: true, onPress: () => { resetParseSession(); handleUploadFile(); } },
+                        { key: 'manual', icon: 'pencil-outline', title: 'Enter manually', sub: 'Type in each field yourself', ai: false, onPress: () => { resetParseSession(); setCommissionMode('manual'); } },
                       ].map(tile => {
                         const disabled = tile.ai && !settings.gemini_api_key;
                         return (
