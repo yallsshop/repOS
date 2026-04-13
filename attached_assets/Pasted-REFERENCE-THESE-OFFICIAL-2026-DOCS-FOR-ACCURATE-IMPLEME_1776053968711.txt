@@ -1,0 +1,28 @@
+REFERENCE THESE OFFICIAL 2026 DOCS FOR ACCURATE IMPLEMENTATION:
+- Google Places API Autocomplete: https://developers.google.com/maps/documentation/places/web-service/autocomplete
+- Google Places API Place Details: https://developers.google.com/maps/documentation/places/web-service/details
+- Gemini Agentic Vision: https://blog.google/innovation-and-ai/technology/developers-tools/agentic-vision-gemini-3-flash/
+- Gemini Document/PDF Vision: https://ai.google.dev/gemini-api/docs/document-processing
+- Gemini Vision + Code Execution: https://ai.google.dev/gemini-api/docs/code-execution#images
+- Gemini 3.1 Flash Live models: https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-live-preview
+
+You already built RepVault car-sales with voice agent, activity tracker, etc.
+
+Now enhance ONLY the onboarding wizard with these two smart features:
+
+1. Dealership Lookup Screen (after asking for name):
+   - Text input for dealership name with Google Places Autocomplete (use react-native-google-places-autocomplete or equivalent Expo component).
+   - When user selects a result, automatically pull and save: full address, phone number, website, and Google review link (constructed from placeId).
+   - Store in Supabase settings table.
+
+2. Commission Plan Smart Parser Screen:
+   - Options: "Type it out", "Take a photo", "Upload image/PDF", "Upload existing file".
+   - Use Gemini 3.x with Agentic Vision (gemini-3.1-flash or gemini-3-flash-preview with vision + code_execution tool if needed) to analyze the uploaded image/PDF or typed text.
+   - The agent must fully understand complex pay logic (base %, backend %, unit bonuses, tiered volume bonuses, minis, packs, house deals, spiffs, retro pay, etc.).
+   - If anything is ambiguous, the agent asks the user clarifying questions in a natural chat (multi-turn).
+   - Once parsed, generate a clean structured JSON of the plan (with variables for each component).
+   - Show the parsed JSON to the user for approval/edit ("Does this match your plan?").
+   - On approval, save the JSON to Supabase settings.
+   - This JSON will power the commission forecaster and deal-logger (dynamically show only the fields needed for accurate calculation).
+
+Update the onboarding flow so it feels seamless and modern. Keep everything else in the app exactly as-is. Make the experience frictionless and impressive for a busy car salesman.
