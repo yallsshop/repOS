@@ -133,7 +133,11 @@ export default function OnboardingWizard({ onComplete }: Props) {
       const url = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(query)}&types=establishment&key=${PLACES_API_KEY}`;
       const resp = await fetch(url);
       const data = await resp.json();
-      setSuggestions(data.predictions || []);
+      if (data.status && data.status !== 'OK' && data.status !== 'ZERO_RESULTS') {
+        setSuggestions([]);
+      } else {
+        setSuggestions(data.predictions || []);
+      }
     } catch { setSuggestions([]); } finally { setSuggestionsLoading(false); }
   }, []);
 
@@ -152,14 +156,18 @@ export default function OnboardingWizard({ onComplete }: Props) {
       const url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${suggestion.place_id}&fields=formatted_address,formatted_phone_number,website,name&key=${PLACES_API_KEY}`;
       const resp = await fetch(url);
       const data = await resp.json();
-      const r = data.result || {};
-      setSelectedPlace({
-        name: suggestion.structured_formatting.main_text,
-        address: r.formatted_address || '',
-        phone: r.formatted_phone_number || '',
-        website: r.website || '',
-        placeId: suggestion.place_id,
-      });
+      if (data.status && data.status !== 'OK') {
+        setSelectedPlace({ name: suggestion.structured_formatting.main_text, address: '', phone: '', website: '', placeId: suggestion.place_id });
+      } else {
+        const r = data.result || {};
+        setSelectedPlace({
+          name: suggestion.structured_formatting.main_text,
+          address: r.formatted_address || '',
+          phone: r.formatted_phone_number || '',
+          website: r.website || '',
+          placeId: suggestion.place_id,
+        });
+      }
     } catch {
       setSelectedPlace({ name: suggestion.structured_formatting.main_text, address: '', phone: '', website: '', placeId: suggestion.place_id });
     } finally { setSuggestionsLoading(false); }
@@ -310,21 +318,52 @@ export default function OnboardingWizard({ onComplete }: Props) {
         return;
       }
       const p = parsed as Record<string, unknown>;
-      if (p.volume_bonuses !== undefined && !Array.isArray(p.volume_bonuses)) {
-        Alert.alert('Invalid JSON', 'volume_bonuses must be an array of {units, bonus_per_unit}.');
-        return;
+      if (p.volume_bonuses !== undefined) {
+        if (!Array.isArray(p.volume_bonuses)) {
+          Alert.alert('Invalid JSON', 'volume_bonuses must be an array of {units, bonus_per_unit}.');
+          return;
+        }
+        for (const item of p.volume_bonuses as unknown[]) {
+          if (typeof item !== 'object' || item === null || typeof (item as Record<string, unknown>).units !== 'number' || typeof (item as Record<string, unknown>).bonus_per_unit !== 'number') {
+            Alert.alert('Invalid JSON', 'Each volume_bonuses entry must be {units: number, bonus_per_unit: number}.');
+            return;
+          }
+        }
       }
-      if (p.tier_bonuses !== undefined && !Array.isArray(p.tier_bonuses)) {
-        Alert.alert('Invalid JSON', 'tier_bonuses must be an array of {units, bonus}.');
-        return;
+      if (p.tier_bonuses !== undefined) {
+        if (!Array.isArray(p.tier_bonuses)) {
+          Alert.alert('Invalid JSON', 'tier_bonuses must be an array of {units, bonus}.');
+          return;
+        }
+        for (const item of p.tier_bonuses as unknown[]) {
+          if (typeof item !== 'object' || item === null || typeof (item as Record<string, unknown>).units !== 'number' || typeof (item as Record<string, unknown>).bonus !== 'number') {
+            Alert.alert('Invalid JSON', 'Each tier_bonuses entry must be {units: number, bonus: number}.');
+            return;
+          }
+        }
       }
-      if (p.spiffs !== undefined && (typeof p.spiffs !== 'object' || Array.isArray(p.spiffs))) {
-        Alert.alert('Invalid JSON', 'spiffs must be an object of {category: amount}.');
-        return;
+      if (p.spiffs !== undefined) {
+        if (typeof p.spiffs !== 'object' || Array.isArray(p.spiffs)) {
+          Alert.alert('Invalid JSON', 'spiffs must be an object of {category: amount}.');
+          return;
+        }
+        for (const [, v] of Object.entries(p.spiffs as Record<string, unknown>)) {
+          if (typeof v !== 'number') {
+            Alert.alert('Invalid JSON', 'Each spiffs value must be a number (e.g. {"Truck": 200}).');
+            return;
+          }
+        }
       }
-      if (p.retro_pay !== undefined && (typeof p.retro_pay !== 'object' || Array.isArray(p.retro_pay))) {
-        Alert.alert('Invalid JSON', 'retro_pay must be an object with threshold_units and amount.');
-        return;
+      if (p.retro_pay !== undefined) {
+        if (typeof p.retro_pay !== 'object' || Array.isArray(p.retro_pay)) {
+          Alert.alert('Invalid JSON', 'retro_pay must be an object with threshold_units and amount.');
+          return;
+        }
+        const rp = p.retro_pay as Record<string, unknown>;
+        if (typeof rp.threshold_units !== 'number' || typeof rp.amount !== 'number') {
+          Alert.alert('Invalid JSON', 'retro_pay must have numeric threshold_units and amount.');
+          return;
+        }
       }
       advanced = p as Partial<CommissionFormula>;
     }
@@ -487,41 +526,28 @@ export default function OnboardingWizard({ onComplete }: Props) {
               {commissionMode === 'idle' && parseState === 'idle' && (
                 <>
                   <Text style={[S.modeLabel, { color: cs.mutedForeground }]}>How would you like to set up your commission plan?</Text>
-                  {settings.gemini_api_key ? (
-                    <View style={S.modeGrid}>
-                      <TouchableOpacity style={[S.modeTile, { backgroundColor: cs.card, borderColor: cs.primary + '44' }]} onPress={() => setCommissionMode('describe')}>
-                        <MaterialCommunityIcons name="text-box-outline" size={28} color={cs.primary} />
-                        <Text style={[S.modeTileTitle, { color: cs.foreground }]}>Describe it</Text>
-                        <Text style={[S.modeTileSub, { color: cs.mutedForeground }]}>Type your plan in plain English</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity style={[S.modeTile, { backgroundColor: cs.card, borderColor: cs.primary + '44' }]} onPress={handleTakePhoto}>
-                        <MaterialCommunityIcons name="camera-outline" size={28} color={cs.primary} />
-                        <Text style={[S.modeTileTitle, { color: cs.foreground }]}>Take a photo</Text>
-                        <Text style={[S.modeTileSub, { color: cs.mutedForeground }]}>Snap your pay plan sheet</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity style={[S.modeTile, { backgroundColor: cs.card, borderColor: cs.primary + '44' }]} onPress={handleUploadFile}>
-                        <MaterialCommunityIcons name="file-upload-outline" size={28} color={cs.primary} />
-                        <Text style={[S.modeTileTitle, { color: cs.foreground }]}>Upload file</Text>
-                        <Text style={[S.modeTileSub, { color: cs.mutedForeground }]}>Image or PDF of your plan</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity style={[S.modeTile, { backgroundColor: cs.card, borderColor: cs.border }]} onPress={() => setCommissionMode('manual')}>
-                        <MaterialCommunityIcons name="pencil-outline" size={28} color={cs.mutedForeground} />
-                        <Text style={[S.modeTileTitle, { color: cs.foreground }]}>Enter manually</Text>
-                        <Text style={[S.modeTileSub, { color: cs.mutedForeground }]}>Type in each field yourself</Text>
-                      </TouchableOpacity>
+                  <View style={S.modeGrid}>
+                      {[
+                        { key: 'describe', icon: 'text-box-outline', title: 'Describe it', sub: 'Type your plan in plain English', ai: true, onPress: () => setCommissionMode('describe') },
+                        { key: 'photo', icon: 'camera-outline', title: 'Take a photo', sub: 'Snap your pay plan sheet', ai: true, onPress: handleTakePhoto },
+                        { key: 'upload', icon: 'file-upload-outline', title: 'Upload file', sub: 'Image or PDF of your plan', ai: true, onPress: handleUploadFile },
+                        { key: 'manual', icon: 'pencil-outline', title: 'Enter manually', sub: 'Type in each field yourself', ai: false, onPress: () => setCommissionMode('manual') },
+                      ].map(tile => {
+                        const disabled = tile.ai && !settings.gemini_api_key;
+                        return (
+                          <TouchableOpacity
+                            key={tile.key}
+                            style={[S.modeTile, { backgroundColor: cs.card, borderColor: disabled ? cs.border : (tile.ai ? cs.primary + '44' : cs.border), opacity: disabled ? 0.5 : 1 }]}
+                            onPress={disabled ? () => Alert.alert('API Key Required', 'Add your Gemini API key in Settings to unlock AI plan parsing.') : tile.onPress}
+                          >
+                            <MaterialCommunityIcons name={tile.icon as never} size={28} color={disabled ? cs.mutedForeground : (tile.ai ? cs.primary : cs.mutedForeground)} />
+                            <Text style={[S.modeTileTitle, { color: cs.foreground }]}>{tile.title}</Text>
+                            <Text style={[S.modeTileSub, { color: cs.mutedForeground }]}>{tile.sub}</Text>
+                            {disabled && <Text style={[S.modeTileSub, { color: cs.warning, marginTop: 2 }]}>Add API key</Text>}
+                          </TouchableOpacity>
+                        );
+                      })}
                     </View>
-                  ) : (
-                    <>
-                      <View style={[S.infoBox, { backgroundColor: cs.card, borderColor: cs.border }]}>
-                        <Feather name="zap" size={13} color={cs.warning} />
-                        <Text style={[S.infoText, { color: cs.mutedForeground }]}>Add your Gemini API key in Settings to unlock AI plan parsing. Continue manually for now.</Text>
-                      </View>
-                      <TouchableOpacity style={[S.manualBtn, { backgroundColor: cs.card, borderColor: cs.border }]} onPress={() => setCommissionMode('manual')}>
-                        <MaterialCommunityIcons name="pencil-outline" size={20} color={cs.primary} />
-                        <Text style={[S.manualBtnText, { color: cs.primary }]}>Enter manually</Text>
-                      </TouchableOpacity>
-                    </>
-                  )}
                 </>
               )}
 
